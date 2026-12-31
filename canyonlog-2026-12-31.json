@@ -1,0 +1,76 @@
+{
+  "app": "CanyonLog",
+  "version": 1,
+  "lastBackupAt": null,
+  "gear": [
+    {
+      "id": "gear-corde-dana",
+      "name": "Corde Dana 9mm",
+      "category": "Corde",
+      "brandModel": "Korda's Dana 9 mm (50 m)",
+      "serialNumber": "KRD-2403-881",
+      "manufactureDate": "2024-03-01",
+      "serviceStartDate": "2024-05-10",
+      "maxLifespanYears": 10,
+      "lastInspectionDate": "2026-09-15",
+      "isEpi": true,
+      "notes": "Brin principal 50 m. Marques centrales nettes, gaine en excellent état.",
+      "owner": "Moi",
+      "status": "Disponible",
+      "borrower": "",
+      "outingsCount": 1
+    },
+    {
+      "id": "gear-baudrier-club",
+      "name": "Baudrier Canyon Club",
+      "category": "Baudrier",
+      "brandModel": "Petzl Canyon Club",
+      "serialNumber": "PTZ-2204-114",
+      "manufactureDate": "2022-04-01",
+      "serviceStartDate": "2022-06-15",
+      "maxLifespanYears": 10,
+      "lastInspectionDate": "2025-10-12",
+      "isEpi": true,
+      "notes": "Culotte PVC intacte, sangles à inspecter au retour de prêt.",
+      "owner": "Moi",
+      "status": "Prêté",
+      "borrower": "Lucas",
+      "outingsCount": 1
+    },
+    {
+      "id": "gear-casque-boreo",
+      "name": "Casque Boreo",
+      "category": "Casque",
+      "brandModel": "Petzl Boreo M/L",
+      "serialNumber": "PTZ-1608-402",
+      "manufactureDate": "2016-08-01",
+      "serviceStartDate": "2016-10-01",
+      "maxLifespanYears": 10,
+      "lastInspectionDate": "2026-02-20",
+      "isEpi": true,
+      "notes": "Durée de vie fabricant de 10 ans atteinte. À réformer avant prochaine sortie.",
+      "owner": "Moi",
+      "status": "Disponible",
+      "borrower": "",
+      "outingsCount": 0
+    }
+  ],
+  "outings": [
+    {
+      "id": "outing-greolieres",
+      "date": "2026-10-04",
+      "canyonName": "Clue de Gréolières",
+      "location": "Alpes-Maritimes (06)",
+      "team": "Lucas, Sarah",
+      "conditions": "Correct",
+      "notes": "Eau fraîche, belle visibilité dans les vasques. Amarrages en bon état, rappel final fluide.",
+      "dcUrl": "https://www.descente-canyon.com/canyoning/canyon/21294/Greolieres.html",
+      "meteoUrl": "",
+      "gearIds": [
+        "gear-corde-dana",
+        "gear-baudrier-club"
+      ]
+    }
+  ],
+  "exportedAt": "2026-12-31T22:40:58.050Z"
+}
