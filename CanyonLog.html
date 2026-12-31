@@ -1,0 +1,754 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>CanyonLog — Inventaire Matériel, EPI & Sorties</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    html,body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f1f5f9;-webkit-tap-highlight-color:transparent;overflow-x:hidden}
+    .tabular-nums{font-variant-numeric:tabular-nums}.safe-pb{padding-bottom:max(.5rem,env(safe-area-inset-bottom))}.safe-pt{padding-top:max(.75rem,env(safe-area-inset-top))}
+    .no-scrollbar::-webkit-scrollbar{display:none}.no-scrollbar{-ms-overflow-style:none;scrollbar-width:none}
+    @keyframes slideUp{from{transform:translateY(14px);opacity:0}to{transform:translateY(0);opacity:1}}
+    @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+    .animate-slide-up{animation:slideUp .2s cubic-bezier(.16,1,.3,1) forwards}.animate-fade-in{animation:fadeIn .16s ease-out forwards}
+    @media print{
+      body,html{background:#fff!important;margin:0!important;padding:0!important;height:auto!important;overflow:visible!important}
+      .no-print{display:none!important}
+      .print-modal-wrapper{position:static!important;inset:auto!important;overflow:visible!important;background:#fff!important;padding:0!important;display:block!important}
+      .print-only{display:block!important;position:static!important;width:100%!important;max-width:100%!important;box-shadow:none!important;border:none!important;padding:0!important;margin:0!important;background:#fff!important}
+      table{page-break-inside:auto}tr{page-break-inside:avoid;page-break-after:auto}thead{display:table-header-group}
+    }
+  </style>
+</head>
+<body class="text-slate-900 antialiased selection:bg-teal-100 selection:text-teal-900">
+  <div id="root"></div>
+  <script type="text/babel">
+    const {useState,useEffect,useMemo,useRef,useCallback,Component}=React;
+    const STORAGE_KEY='canyonlog_data_v1',METEO_PREF_KEY='canyonlog_meteo_pref_v1';
+    const DC_BASE='https://www.descente-canyon.com/canyoning/canyon/';
+    const CATEGORIES=['Corde','Baudrier','Casque','Longe','Descendeur','Combinaison','Sac/Bidon'];
+    const NON_EPI_CATEGORIES=['Combinaison','Sac/Bidon'];
+    const FLOW_CONDITIONS=['Sec','Faible','Correct','Soutenu','Gros débit'];
+    const STATUS_OPTIONS=['Disponible','En sortie','Prêté'];
+    const METEO_PROVIDERS=[{id:'meteofrance',label:'Météo-France'},{id:'meteociel',label:'Météociel'},{id:'meteoblue',label:'Meteoblue'},{id:'windy',label:'Windy'}];
+    const RISK_3X3_STEPS=[
+      {id:'preparation',label:'1. Préparation',short:'Prépa',subtitle:'Filtre régional — Analyse avant le départ'},
+      {id:'surSite',label:'2. Sur site',short:'Sur site',subtitle:'Filtre local — Observations au parking & approche'},
+      {id:'action',label:'3. Dans l’action',short:'Action',subtitle:'Filtre zonal — Suivi en direct pendant la descente'},
+    ];
+    const RISK_3X3_FACTORS=[
+      {id:'conditions',label:'Conditions',placeholders:{preparation:'Météo, vigilance orages, pluies passées, débit DC...',surSite:'Ciel réel, vent, température, niveau d’eau observé...',action:'Évolution météo, couleur de l’eau, variation de débit...'}},
+      {id:'terrain',label:'Terrain',placeholders:{preparation:'Topo, cotation, engagement, échappatoires, horaire...',surSite:'Accès, navette, aspect des premières vasques...',action:'Amarrages, frottements, rappels arrosés, mouvements d’eau...'}},
+      {id:'humain',label:'Humain',placeholders:{preparation:'Niveau du groupe, forme, matos/EPI vérifiés, horaires...',surSite:'Briefing fait, équipement contrôlé, timing réel...',action:'Fatigue, froid, fluidité des manips, communication, marge...'}},
+    ];
+    const RISK_3X3_LEVELS={
+      vert:{id:'vert',label:'GO',pill:'bg-emerald-50 text-emerald-700 border-emerald-200',activeBtn:'bg-emerald-600 text-white border-emerald-600',dot:'bg-emerald-500'},
+      orange:{id:'orange',label:'Vigilance',pill:'bg-amber-50 text-amber-800 border-amber-200',activeBtn:'bg-amber-500 text-white border-amber-500',dot:'bg-amber-500'},
+      rouge:{id:'rouge',label:'Stop / Repli',pill:'bg-rose-50 text-rose-700 border-rose-200',activeBtn:'bg-rose-600 text-white border-rose-600',dot:'bg-rose-500'},
+    };
+    const VIGILANCE_DEPT_SLUGS={'01':'ain','04':'alpes-de-haute-provence','05':'hautes-alpes','06':'alpes-maritimes','07':'ardeche','09':'ariege','11':'aude','12':'aveyron','13':'bouches-du-rhone','15':'cantal','2A':'corse-du-sud','2B':'haute-corse','25':'doubs','26':'drome','30':'gard','31':'haute-garonne','34':'herault','38':'isere','39':'jura','42':'loire','43':'haute-loire','48':'lozere','63':'puy-de-dome','64':'pyrenees-atlantiques','65':'hautes-pyrenees','66':'pyrenees-orientales','73':'savoie','74':'haute-savoie','81':'tarn','83':'var','84':'vaucluse','88':'vosges'};
+    const COMMUNE_CP={aiglun:'06910',auvare:'06260',bairols:'06420',belvedere:'06450',beuil:'06470','breil-sur-roya':'06540',courmes:'06620',coursegoules:'06140',cuebris:'06910',daluis:'06470',duranus:'06670',entraunes:'06470',escragnolles:'06460',gilette:'06830',gourdon:'06620',greolieres:'06620',guillaumes:'06470',ilonse:'06420',isola:'06420','la-bollene-vesubie':'06450','la-tour':'06420',lantosque:'06450','le-bar-sur-loup':'06620','les-mujouls':'06910',levens:'06670',pierlas:'06260',pierrefeu:'06910','revest-les-roches':'06830',rigaud:'06260',roquebilliere:'06450',roubion:'06420',roure:'06420','saint-auban':'06850','saint-dalmas-le-selvage':'06660','saint-etienne-de-tinee':'06660','saint-martin-d-entraunes':'06470','saint-sauveur-sur-tinee':'06420',saorge:'06540',sigale:'06910',sospel:'06380',tende:'06430','touet-de-l-escarene':'06440','touet-sur-var':'06710',utelle:'06450','moustiers-sainte-marie':'04360'};
+    const COMMUNE_ALIAS={'le-plan-du-var':'levens','pont-du-loup':'le-bar-sur-loup'};
+    const slugifyFr=(s)=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/['’]/g,'-').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+    function getCommuneMeteo(commune){
+      if(!commune)return null;let sl=slugifyFr(commune);if(COMMUNE_ALIAS[sl])sl=COMMUNE_ALIAS[sl];
+      const cp=COMMUNE_CP[sl];return cp?{url:`https://meteofrance.com/previsions-meteo-france/${sl}/${cp}`,label:`${commune} (${cp})`}:null;
+    }
+
+    // 200 vrais liens Alpes-Maritimes (06) : [nom,slugDC,note,nav,cmax,corde,app,desc,ret,cot,interdit(0/1),commune]
+    const AM_06_RAW=[
+      ['Dôme de Barrot','23871/-Dome-de-Barrot.html','2.1','24.0km','38m','40m','1h30','4h','1h20','v3a2IV',0,''],['Abeiroux','21553/Abeiroux.html','1.8','non','23m','25m','30min','2h','5min','v3a1II',0,''],
+      ['Aclap','2452/Aclap.html','2.3','5.8km','23m','30m','35min','2h30','15min','v3a1III',0,'Utelle'],['Adouces','22614/Adouces-.html','2','non','19m','20m','2h00','3h','10min','v3a2IV',0,'Pierlas'],
+      ['Adousses','21478/Adousses.html','1.7','non','43m','45m','','20min','','v4a3III',0,''],['Agrivoulet','21017/Agrivoulet.html','1.8','non','45m','45m','1h','3h','15min','v4a2III',0,''],
+      ["Clue d'Aiglun",'2223/Aiglun.html','3.2','19.4km','10m','20m','1h45 ou 40','2h00','20min','v3a4III',0,'Aiglun'],['Algagno','21477/Algagno.html','2','non','60m','35m','50min','3h30','2h00','v4a2III',0,'Ilonse'],
+      ['Amarines','21304/Amarines.html','1.7','non','18m','20m','20min','1h','2min','v3a2II',0,''],['Amen (cascades finales)','248/Amen-cascades-finales.html','3.3','non','25m','30m','40min','2h','25min','v3a3IV',0,'Guillaumes'],
+      ["Clue d'Amen (amont)",'256/Amen-partie-amont.html','2.6','4.0km','12m','15m','1h45','4h','30min','v3a3IV',0,'Guillaumes'],['Apocalypse','21823/Apocalypse.html','1.3','1.2km','1m','5m','4min','1h15','5min','v1a4III',0,''],
+      ['Arpasse','2876/Arpasse.html','2.1','non','60m','65m','45min','3h','10min','v4a1II',0,'Le Plan-du-Var'],['Artuby de Malamaire','22469/Artuby-de-Malamaire.html','1.2','2.0km','12m','15m','5min','20min','30min','v2a2I',0,''],
+      ["Ruisseau d'Audin",'2231/Audin.html','2.6','non','5m','15m','45min','2h','15min','v2a2II',0,'Breil-sur-Roya'],['Audin (supérieur)','21766/Audin-superieur.html','1.6','non','40m','50m','1h30','2h','20min','v4a2II',0,'Breil-sur-Roya'],
+      ['Auvare','22780/Auvare.html','2.4','non','22m','25m','5min','1h30','35min','v3a2II',0,'Auvare'],['Vallon de Bagnolar','2229/Bagnolar.html','3.1','non','25m','30m','1h30','4h','30min','v3a2III',0,'Utelle'],
+      ['Bairols','22962/Bairols.html','2.1','7.0km','35m','40m','2min','4h30','','v3a2III',0,'Bairols'],['Balma','2778/Balma.html','2.1','non','50m','50m','1h30','4h/5h','10min','v4a2III',0,'Utelle'],
+      ['Balma Negra','23309/Balma-Negra.html','1.5','non','62m','50m','50min','2h20','20min','v5a1III',0,'Utelle'],['Baoubouillier','21577/Baoubouillier.html','1.6','7.0km','50m','60m','45min','4h','15min','v4a1II',0,''],
+      ['Barbevieille','21351/Barbevieille.html','1.8','','','50m','4h','3h','2h','',0,''],['Barlatte (amont)','23470/Barlatte-amont.html','2.4','non','10m','15m','40min','45min','45min','v2a3III',0,''],
+      ['Barlatte (aval)','23471/Barlatte-aval.html','2','6.4km','30m','30m','15min','1h30','25min','v3a2III',0,'Guillaumes'],['Basséra','253/Bassera.html','2.1','7.7km','13m','10m','1h','2h30','5min','v2a2I',0,''],
+      ['Bataillère','2294/Bataillere.html','1.9','0.5km','30m','30m','50min','2h30','2min','v3a1II',0,'Utelle'],['Bau','22896/Bau.html','','','','','','','','v4a1III',1,''],
+      ['Bau de Mars','2893/Bau-de-Mars.html','1.9','non','28m','30m','1h30','5h','30min','v4a1III',0,''],['Bausset (Amont)','22307/Bausset-Amont.html','1.8','2.5km','8m','20m','2h00','2h30','50min','v2a3II',0,'Isola'],
+      ['Bausset (aval)','21471/Bausset-aval.html','2.8','non','23m','25m','1h','3h30','5min','v3a3III',0,'Saint-Sauveur-sur-Tinée'],['Beiral','21118/Beiral.html','1.2','non','8m','10m','5/10min','1h00','5min','v2a1I',0,'Escragnolles'],
+      ['Bendola (Médiane)','2232/Bendola-Mediane.html','2.4','non','5m','10m','1h30','3h','40min','v1a4III',0,'Saorge'],['Bendola (Supérieure)','2238/Bendola-Superieure.html','2.8','30.0km','45m','50m','30min','14h','2h','v5a2V',0,'Saorge'],
+      ['Bergue','21310/Bergue.html','2.1','non','68m','70m','1h15','4h','néant','v4a2III',0,''],['Berthéou','2150/Bertheou.html','1.6','non','10m','10m','10min','2h30','30min','',0,'Daluis'],
+      ['Bès-Courmes','2242/Bes-Courmes.html','3','6.6km','59m','62m','10min','1h45','5min','v4a2II',0,'Courmes'],['Bolega','21306/Bolega.html','2.6','non','39m','40m','2h30','4h','1h10','v4a4III',0,'Saorge'],
+      ['Bonanuech','2861/Bonanuech.html','2.4','non','30m','35m','1h15','3h45','5/10min','v4a3III',0,''],['Borrigo','21554/Borrigo.html','1.5','non','35m','35m','40min','30min','2min','v3a2I',0,''],
+      ['Bouirades','22015/Bouirades.html','1.8','non','22m','25m','1h15','2h30','néant','v3a1I',0,''],['Bouléria','22633/Bouleria.html','1.2','non','25m','25m','néant','2h','45min','v3a1III',0,''],
+      ['Boussièra','21845/Boussiera.html','','','','','','','','v4a1V',1,''],['Bramafam','22446/Bramafam.html','2','3.5km','13m','20m','10min','2h','5min','v3a4IV',0,'Courmes'],
+      ['Braus','2747/Braus.html','2.2','12.0km','30m','35m','5min','3h','30min','v3a2III',0,'Sospel'],['Brec (22555)','22555/Brec.html','','','','','','','','',0,''],
+      ['Brec (21348)','21348/Brec.html','','','','','','','','',0,''],['Brever','22431/Brever.html','2.6','32.0km','110m','60m','50min','10h','1h','',0,'Saorge'],
+      ['Burenta','21329/Burenta.html','2.3','non','20m','25m','1h45','4/6h','20min','v3a2III',0,''],['Cagne (partie amont)','252/Cagne-partie-amont.html','2.7','2.4km','37m','40m','5min','3h','40min','v4a3III',0,'Coursegoules'],
+      ['Cagne (partie aval)','21308/Cagne-partie-aval.html','1.8','15.0km','8m','','35min','4h','20min','v1a4III',0,'Coursegoules'],['Cagnette','22006/Cagnette.html','1.5','2.5km','27m','30m','10min','3h','10min','v3a2II',0,'Coursegoules'],
+      ['Vallon de la Carléva','2237/Carleva.html','2.9','non','20m','20m','2h','4h/5h','20min','v3a3IV',0,'Breil-sur-Roya'],['Cavier','22434/Cavier.html','1.6','non','65m','50m','40min','1h30','15min','v4a1II',0,''],
+      ['Cerise','2155/Cerise.html','2.3','non','1m','10m','30min','2h15','1h','v1a3II',0,''],['Céva','2837/Ceva.html','2.3','non','45m','50m','35min','2h45','5min','v4a3II',0,''],
+      ['Chalanches','2828/Chalanches.html','2.6','non','55m','60m','15min','5h','1h50','v4a2III',0,'Ilonse'],['Challandre','2153/Challandre.html','2.8','2.4km','18m','20m','45min','3h00','3min','v3a2II',0,'Beuil'],
+      ['Chamoussillon (aval)','21350/Chamoussillon-aval.html','1.4','non','10m','10m','15/20min','30min','10/15min','v2a2I',0,"Saint-Martin-d'Entraunes"],['Champs Gras','2744/Champs-Gras.html','1.9','non','18m','20m','50min','1h30','10min','v3a1II',0,'Daluis'],
+      ['Chasseurs','23813/Chasseurs.html','2.1','3.6km','40m','40m','1h30','4h','3min','v4a1III',0,''],['Chastellas','23665/Chastellas.html','1.6','17.0km','40m','45m','15min','2h40','néant','v4a1III',0,'Beuil'],
+      ['Chaudan','2152/Chaudan.html','2.7','non','30m','30m','30min','2h30','20min','v3a3II',0,'Entraunes'],['Chaudanne','2885/Chaudanne.html','2.2','5.0km','31m','30m','15min','3h30','10min','v3a2III',0,''],
+      ['Ciambairo','2469/Ciambairo.html','2.2','non','70m','65m','1h30','2h','néant','v5a2II',0,''],['Cianavelle (amont inf.)','23867/Cianavelle-amont-inferieur.html','1.1','non','10m','10m','1h35','2h','1h15','v2a2III',0,''],
+      ['Cianavelle (amont sup.)','249/Cianavelle-amont-superieur.html','2.5','non','14m','20m','2h20','3h','1h30','v3a3IV',0,''],['Cianavelle (aval)','23868/Cianavelle-aval.html','2.3','3.0km','25m','30m','20min','2h','','v3a3III',0,''],
+      ['Ciaudans','22715/Ciaudans.html','','','','','','','','v4a1IV',1,''],['Ciavarlina','2697/Ciavarlina.html','1.7','non','22m','25m','1h10','3h','10min','v3a3III',0,''],
+      ['Cîme du Simon','2859/Cime-du-Simon.html','1.2','non','20m','25m','3min','1h30','25min','v3a1I',0,''],['Clai','22600/Clai.html','1.8','non','26m','30m','45min','2h','3min','v4a4IV',0,'Saint-Étienne-de-Tinée'],
+      ['Vallon de Clapoure','22432/Clapoure.html','2.4','non','25m','25m','35min','1h','20min','v2a1II',0,'Cuébris'],['Clare','2477/Clare.html','1.4','3.2km','35m','25m','5min','2h30','10min','v3a1II',0,''],
+      ['Clue','24019/Clue.html','','','','','','','','',1,''],['Cluots','22800/Cluots.html','2.4','2.7km','45m','50m','1h','3h','néant','v4a1II',0,'Beuil'],
+      ['Colle (amont)','21132/Colle-amont.html','1.4','5.0km','22m','25m','1h30','3h','5min','v3a1II',0,'Escragnolles'],['Colle (aval)','21941/Colle-aval.html','1.9','non','18m','20m','5min','1h','30min','v3a1I',0,'Escragnolles'],
+      ['Combe de Gayard','22355/Combe-de-Gayard.html','1.2','7.0km','28m','30m','néant','3h','10min','v3a2I',0,''],['Condamine','21109/Condamine.html','','','','','','','','v1a2I',1,''],
+      ['Consciente','21026/Consciente.html','1.6','non','14m','15m','30min','1h','10min','v2a2II',0,'Tende'],['Corneilles','2922/Corneilles.html','2.6','non','10m','15m','35min','45min','20min','v2a3III',0,'Beuil'],
+      ['Coulet large','2863/Coulet-large.html','1.4','9.5km','49m','50m','35min','4h','2min','v4a1III',0,''],['Coulettes','23595/Coulettes.html','1.7','non','38m','40m','50min','3h','30min','v4a1III',0,'Roquebillière'],
+      ['Vallon de Cramassouri','2151/Cramassouri.html','2.9','non','10m','10m','15min','1h30','25min','v2a2II',0,'La Tour'],['Croc','2742/Croc.html','2.1','non','10m','15m','20min','2h','15min','v3a4II',0,''],
+      ['Cuous','2937/Cuous.html','2.4','23.0km','6m','10m','30min','1h30','55min','v2a2II',0,'Sospel'],['Daluis','21429/Daluis.html','1.6','3.0km','','','10min','2h','15min','v1a4I',0,'Daluis'],
+      ['Donaréo','21846/Donareo.html','','','','','','','','v1a1II',1,''],['Douans','21107/Douans.html','1.6','','50m','30m','35min','2h30','10min','v3a2II',0,'Saint-Étienne-de-Tinée'],
+      ['Duina','21380/Duina.html','1.1','8.0km','20m','20m','1h15','1h40','1h30','v3a1II',0,'Ilonse'],['Duranus','2476/Duranus.html','1.5','non','13m','15m','15min','1h15','15min','v2a3II',0,'Duranus'],
+      ['Escandolier','22346/Escandolier.html','2.2','non','50m','35m','45min','2h','5/10min','v4a1II',0,'Utelle'],['Espignole','23300/Espignole.html','1.5','non','16m','20m','1h','1h50','néant','v2a2I',0,''],
+      ['Estenc','23709/Estenc.html','2.7','non','20m','20m','5min','1h30','20min','v4a4II',0,'Entraunes'],['Faea','21254/Faea.html','1.5','2.5km','20m','25m','10min','2h30','50min','v3a2II',0,''],
+      ['Falavel','2468/Falavel.html','1.8','non','28m','30m','35min','1h30','5min','v3a2I',0,''],['Fenouillet','21296/Fenouillet.html','1.7','non','29m','30m','20min','1h15','10min','v3a2I',0,'Utelle'],
+      ['Figaret','260/Figaret.html','','','','','','','','',1,'Utelle'],['Figgiette (aval)','2902/Figgiette-aval.html','1.6','non','22m','25m','35min','2h20','néant','v3a2II',0,''],
+      ['Fontan','23869/Fontan.html','1.6','9.5km','40m','40m','1h45','3h','3min','v4a2III',0,'Touët-sur-Var'],['Fouat-Treuya','21430/Fouat-Treuya.html','1.6','non','32m','40m','2h15','2h30','45min','v4a1II',0,'Saint-Étienne-de-Tinée'],
+      ['Fraccietta','23188/Fraccietta.html','2.4','15.0km','28m','25m','2h30','3h','','v3a2III',0,'Guillaumes'],['Ganière','21450/Ganiere.html','1.3','non','10m','15m','20min','1h','néant','v2a2I',0,'Gréolières'],
+      ['Gerbière-Chabrière','21242/Gerbiere-Chabriere.html','1.8','non','10m','12m','1h30','2h30','1min','v2a2II',0,''],['Gialorgues','22511/Gialorgues.html','2.1','non','43m','30m','35min','2h','néant','v4a4II',0,'Saint-Dalmas-le-Selvage'],
+      ['Gilette','21302/Gilette.html','2.5','12.5km','55m','60m','15min','4h','15min','v4a2III',0,'Rigaud'],['Ginesté','21630/Gineste.html','1.2','non','22m','25m','30min','2h','1h45','v3a2II',0,'Ilonse'],
+      ['Giraut','22418/Giraut.html','','','','','','','','v3a1III',1,'Ilonse'],['Glacet','21856/Glacet.html','2.4','non','9m','10m','1h20','1h30','45min','v2a2III',0,''],
+      ['Gondouin','21844/Gondouin.html','1.4','non','32m','35m','1h30','3h','20min','v3a1III',0,'Touët-sur-Var'],['Gordolasque (amont)','22471/Gordolasque-amont.html','1.6','1.0km','15m','20m','10min','1h','10min','v3a3II',0,'Belvédère'],
+      ['Gordolasque aval','22582/Gordolasque-aval.html','2','non','45m','50m','15min','1h30','10min','v4a4I',0,'Belvédère'],['Gorgate (aval)','23624/Gorgate-aval.html','1.3','4.0km','20m','20m','15min','1h','30min','v3a2III',0,'Utelle'],
+      ['Gorgétta','21435/Gorgetta.html','1.2','non','30m','20m','1h20','2h30','1h10','v3a2III',0,''],['Gorgette','22569/Gorgette.html','1.2','non','20m','20m','15min','1h','45min','v3a1III',0,''],
+      ['Gourdon (amont)','2868/Gourdon-amont.html','2.5','non','22m','25m','10min','3h00','35min','v3a2II',0,'Gourdon'],['Vallon de Gourgas','21106/Gourgas.html','2.4','non','45m','50m','2h','5h','néant','v4a2IV',0,'Roquebillière'],
+      ['Grana','2908/Grana.html','2.4','non','32m','35m','1h30','3h30','45min','v4a2II',0,'Saorge'],['Grand Combeau','21136/Grand-Combeau.html','1.2','non','25m','30m','15min','1h','5min','v3a1I',0,''],
+      ['Graon','21842/Graon.html','2.7','30.0km','56m','60m','2h30','8h30','1h','v4a4V',0,'Saorge'],['Clue de Gréolières','21294/Greolieres.html','1.7','6.8km','35m','40m','5min','2h','2min','v3a1II',0,'Gréolières'],
+      ['Gros Riou','2740/Gros-Riou.html','2.7','4.0km','27m','30m','5min','2h30 à 4h','25min','v4a3III',0,'Cuébris'],['Guercha','23064/Guercha.html','2.8','0.9km','35m','35m','15min','2h','néant','v4a3II',0,'Isola'],
+      ['Vallon du Guiou','254/Guiou.html','2.5','non','25m','30m','1h30','4h','5min','v3a3III',0,'Sospel'],['Hirondelles','2741/Hirondelles.html','2.2','non','11m','15m','30min','2h','10min','v3a3II',0,'Revest-les-Roches'],
+      ['Imberguet (amont)','21255/Imberguet-amont.html','2.7','non','38m','40m','40min','2h30','5min','v4a2II',0,'Duranus'],["Vallon de l'Imberguet (aval)",'2227/Imberguet-aval.html','3','5.0km','21m','25m','5min','2h30','5min','v3a2III',0,'Duranus'],
+      ['Infernet','2225/Infernet.html','2.4','non','12m','15m','45min','1h à 1h30','10min','v3a3III',0,'Utelle'],['Riou de La Bollène','2228/La-Bollene.html','3.1','6.0km','20m','20m','6min','3h20','20min','v3a3II',0,'La Bollène-Vésubie'],
+      ['La Cerise','22607/La-Cerise.html','1.3','6.0km','38m','40m','30min','4h','néant','v4a2IV',0,'Roure'],['La Gironde','22429/La-Gironde.html','1.1','4.0km','8m','5m','30min','4h','20min','v1a3II',0,''],
+      ['La lavanche','22464/La-lavanche.html','1.6','','55m','60m','2h30','5h','néant','',0,''],['La Vionène','22597/La-Vionene.html','1.4','non','20m','30m','5min','3h30','1h','',0,'Roubion'],
+      ['Lagouna','21241/Lagouna.html','2.5','2.9km','34m','35m','1h45','4h30','néant','v4a1IV',0,'Breil-sur-Roya'],['Lantosque','22231/Lantosque.html','1.8','non','20m','20m','15min','1h','5min','v3a3II',0,'Lantosque'],
+      ['Latti','2738/Latti.html','2','non','13m','15m','30min','2h','45min','v3a2III',0,''],['Lauvette','21134/Lauvette.html','','','','','','','','v4a1II',1,'Touët-sur-Var'],
+      ['Longon','22596/Longon.html','1.6','non','35m','35m','50min','2h00','5min','v3a2III',0,''],['Lou Gras','2293/Lou-Gras.html','1.5','8.0km','38m','30m','20min','2h15','néant','v3a1II',0,''],
+      ['Louch','2154/Louch.html','3.1','non','76m','80m','30min','3h','5min','v5a2III',0,'Isola'],['Gorges du Loup','2932/Loup.html','2.2','non','10m','15m','5min','1h30','15min','v2a3I',0,'Pont-du-Loup'],
+      ['Lugière','21496/Lugiere.html','2.1','non','37m','40m','30min','1h30','15min','v4a1II',0,'Saint-Étienne-de-Tinée'],['Clue de la Maglia','2235/Maglia.html','3.6','6.2km','15m','20m','15min','3h30','30min','v3a4III',0,'Breil-sur-Roya'],
+      ['Maïris','24008/Mairis.html','1.6','non','30m','30m','1h10','2h30','20min','v3a1III',0,''],['Maisonnette','22598/Maisonnette.html','1.9','non','70m','40m','40min','1h30','5min','v5a2II',0,'Saint-Dalmas-le-Selvage'],
+      ['Maubonnette','21843/Maubonnette.html','2.2','non','90m','80m','45min','2h','25min','v4a1II',0,''],['Médecine','2765/Medecine.html','1.8','4.0km','36m','40m','20-25min','1h15','5min','v3a1I',0,'Bairols'],
+      ['Merdabuel','22599/Merdabuel.html','1.8','non','70m','70m','50min','2h30','5min','v5a2IV',0,'Saint-Dalmas-le-Selvage'],['Meyeres','2867/Meyeres.html','1.6','3.0km','35m','35m','45min','3h00','5min','v3a1III',0,''],
+      ['Mian','23870/Mian.html','1.4','3.0km','26m','30m','15min','2h','20min','v3a2II',0,'Daluis'],['Milhommes','21181/Milhommes.html','1.9','5.0km','15m','15m','15min','30min','néant','v3a1III',0,'Utelle'],
+      ['Minière','21025/Miniere.html','2.1','non','15m','20m','30min','2h','10min','v2a3II',0,'Tende'],['Monar (Aval)','2897/Monar-Aval.html','','','','','','','','v3a3III',1,''],
+      ['Monar (Médiane)','2898/Monar-Mediane.html','','','','','','','','v2a2II',1,''],['Monar Amont (inf.)','22137/Monar-Amont-partie-inferieure.html','','','','','','','','v3a2II',1,''],
+      ['Mont Noir','21837/Mont-Noir.html','2.5','non','40m','35m','1h30','3h','40min','v4a2II',0,''],['Vallon de Morghé','2236/Morghe.html','3','non','54m','30m','1min','2h30','40min','v4a2IV',0,'Breil-sur-Roya'],
+      ['Morignole','2745/Morignole.html','1.5','non','12m','15m','15min','1h30','5min','v2a4I',0,''],['Moulin de Roubion','2862/Moulin-de-Roubion.html','2.9','2.1km','60m','60m','3min','2h45','8min','v4a3III',0,'Roubion'],
+      ['Moulin de Teyssere','2929/Moulin-de-Teyssere.html','2.4','non','25m','30m','35min','2h00','10min','v4a5III',0,'Ilonse'],['Mujouls','2158/Mujouls.html','2.5','non','10m','15m','1h30','1h45','45min','v2a4III',0,'Les Mujouls'],
+      ['Mure','2698/Mure.html','1.2','non','40m','25m','néant','1h30','15min','v4a1I',0,'Breil-sur-Roya'],['Neuciora','23638/Neuciora.html','1.8','10.5km','60m','70m','10min','3h30','5min','v4a1III',0,''],
+      ['Nougairet','21514/Nougairet.html','1.6','10.0km','45m','50m','20min','2h30','10min','v4a1I',0,''],['Vallon de la Peïra','2230/Peira.html','3.1','non','57m','60m','1h20','3h','3min','v4a2III',0,'Utelle'],
+      ['Pié Lombard','22308/Pie-Lombard.html','1.5','8.0km','45m','50m','néant','3h00','néant','v4a1II',0,''],['Pierrefeu','2157/Pierrefeu.html','2.5','5.0km','25m','30m','15min','3h','15min','v3a3II',0,'Pierrefeu'],
+      ['Pincinié','23307/Pincinie.html','1.3','3.6km','115m','80m','35min','2h30','5min','v6a1IV',0,'Utelle'],['Pinède','24109/Pinede.html','','','','','','','','v5a1I',1,''],
+      ["Pis de l'Aiga",'21226/Pis-de-l-Aiga.html','2.1','non','27m','30m','1h30','3h30','15min','v3a3II',0,'Saint-Étienne-de-Tinée'],['Vallon des Planchettes (aval)','2905/Planchettes-Aval.html','1.6','non','4m','10m','35min','2h','25min','v1a3II',0,'La Bollène-Vésubie'],
+      ['Ruisseau de Planfaé','2226/Planfae.html','','','','','','','','v2a2III',1,'Duranus'],['Planfaé (aval)','21829/Planfae-aval.html','','','','','','','','v2a2I',1,'Duranus'],
+      ['Pyramides','24115/Pyramides.html','','','','','','','','v5a1I',1,''],['Rais','2714/Rais.html','2','','38m','40m','40min','1h30','15min','v4a2II',0,'Escragnolles'],
+      ['Ratapénau','21493/Ratapenau.html','2','non','51m','55m','30min','2h','5min','v4a2III',0,''],['Clue de Raton','247/Raton.html','3.2','18.0km','14m','15m','20min','5h00','néant','v2a2V',0,'Guillaumes'],
+      ['Ray (C22)','21378/Ray.html','1.1','non','22m','25m','30min','1h','1h','v3a3III',0,''],['Le Gours du Ray','2156/Ray.html','2.4','non','10m','10m','15min','1h45','30min','v2a3I',0,'Gréolières'],
+      ['Ravin de Redebraus','2926/Redebraus.html','2.7','8.0km','40m','45m','10min','4h30','20min','v4a3II',0,"Touët-de-l'Escarène"],['Réoune','2864/Reoune.html','2.7','4.0km','55m','60m','1h15','4h','5min','v4a2IV',0,'Sospel'],
+      ['Rio Sec (amont)','21832/Rio-Sec-amont.html','2.7','10.0km','30m','30m','5min','4h00','15min','v3a2III',0,'Utelle'],['Rio Sec (aval)','21286/Rio-Sec-aval.html','2.6','5.3km','30m','30m','10min','2h50','3min','v3a1II',0,'Utelle'],
+      ['Clue du Riolan','2224/Riolan.html','','','','','','','','v3a3III',1,'Sigale'],['Riou Blanc','2924/Riou-Blanc.html','2.8','non','33m','35m','50min','3h30','20min','v4a4III',0,'Saint-Étienne-de-Tinée'],
+      ['Riou Chaunis','22474/Riou-Chaunis.html','1.2','non','32m','35m','2 à 3h','6 à 8h','45min','v5a2IV',0,''],['Riou de Levens','2857/Riou-de-Levens.html','1.7','non','18m','20m','3min','50min','30min','v3a2II',0,'Levens'],
+      ['Riou de St Sauveur','21367/Riou-de-St-Sauveur.html','1.4','non','35m','40m','1h30','5h','15min','v3a2III',0,'Saint-Sauveur-sur-Tinée'],['Riu','2852/Riu.html','3.1','4.0km','28m','30m','1h50','5-6h','20min','v4a2V',0,'Pierlas'],
+      ['Rivet','23299/Rivet.html','1.5','non','21m','25m','1h','1h40','3min','v3a2II',0,''],['Ronson','2739/Ronson.html','1.3','non','13m','15m','5 ou 15min','1h','5min','v2a2I',0,''],
+      ['Rosiéra','21841/Rosiera.html','2.2','5.4km','95m','50m','1h','3h','néant','v5a1II',0,'Utelle'],['Roudoule','255/Roudoule.html','2.4','non','10m','12m','10min','2h','20min','v3a2II',0,''],
+      ['Roudoule amont','23046/Roudoule-amont.html','1.9','4.0km','15m','20m','2h45','5h','néant','v3a2V',0,''],['Rouéou','2883/Roueou.html','2.5','non','30m','35m','1h','3h30','néant','v3a3II',0,'Tende'],
+      ['Roya','22447/Roya.html','2.4','6.1km','50m','45m','5min','3h','5min','v4a4IV',0,'Saint-Étienne-de-Tinée'],['Royer','21869/Royer.html','1.8','non','30m','40m','2h','2h30','45min','v3a2III',0,''],
+      ['Saint Arnoux','21511/Saint-Arnoux.html','1.7','7.5km','47m','50m','45min','3h','2min','v4a1II',0,''],['Clue de Saint-Auban','250/Saint-Auban.html','2.6','non','20m','20m','2min','3h','30min','v3a2II',0,'Saint-Auban'],
+    ];
+
+    const OTHER_DIRECTORY=[
+      {name:'La Siagne de la Pare',location:'Préalpes de Grasse (06/83)',commune:'Escragnolles',dcUrl:DC_BASE+'257/Siagne-de-la-Pare.html',rating:'2.9',navette:'non',cascMax:'12m',rope:'12m',approachTime:'40min',descentTime:'3h',returnTime:'1h30',cotation:'v3a3II'},
+      {name:'Rio Barbaira (aval)',location:'Ligurie (Italie)',commune:'Rocchetta Nervina',dcUrl:DC_BASE+'2522/Barbaira-aval.html'},
+      {name:'Rio Grognardo',location:'Ligurie (Italie)',commune:'Triora',dcUrl:DC_BASE+'21276/Grognardo.html'},
+      {name:'Male Vesse (amont)',location:'Trois Évêchés (04)',commune:'Prads-Haute-Bléone',dcUrl:DC_BASE+'2904/Male-Vesse-amont.html'},
+      {name:'Riou de Moustiers',location:'Verdon (04)',commune:'Moustiers-Sainte-Marie',dcUrl:DC_BASE+'278/Riou-de-Moustiers.html'},
+      {name:'Oules du Diable',location:'Valgaudémar (05)',commune:'La Chapelle-en-Valgaudémar',dcUrl:DC_BASE+'2268/Oules-du-Diable.html'},
+      {name:'Torrent du Fournel',location:'Écrins (05)',commune:"L'Argentière-la-Bessée",dcUrl:DC_BASE+'276/Fournel.html'},
+      {name:'Tramouillon (supérieur)',location:'Écrins (05)',commune:'Champcella',dcUrl:DC_BASE+'21897/Tramouillon-superieur.html'},
+      {name:'La Pissarde (aval)',location:'Vercors (38)',commune:'Varces-Allières-et-Risset',dcUrl:DC_BASE+'25/Pissarde-partie-aval.html'},
+      {name:'Versoud (partie basse)',location:'Vercors (38)',commune:'Saint-Quentin-sur-Isère',dcUrl:DC_BASE+'210/Versoud-partie-basse.html'},
+      {name:'Cascade de Moulin Marquis',location:'Vercors (26)',commune:'Saint-Julien-en-Vercors',dcUrl:DC_BASE+'2546/Moulin-Marquis.html'},
+      {name:"Ruisseau de l'Alloix",location:'Chartreuse (38)',commune:'Saint-Vincent-de-Mercuze',dcUrl:DC_BASE+'2116/Alloix.html'},
+      {name:'Le Grenant',location:'Chartreuse (73)',commune:'La Bridoire',dcUrl:DC_BASE+'2117/Grenant.html'},
+      {name:'Le Pont du Diable',location:'Bauges (73)',commune:'Bellecombe-en-Bauges',dcUrl:DC_BASE+'2127/Pont-du-Diable.html'},
+      {name:'Ruisseau de Ternèze',location:'Bauges (73)',commune:'Curienne',dcUrl:DC_BASE+'2129/Terneze.html'},
+      {name:'Canyon de Montmin',location:'Annecy (74)',commune:'Talloires-Montmin',dcUrl:DC_BASE+'2142/Montmin.html'},
+      {name:'Canyon des Rots de Balme',location:'Arve (74)',commune:'Magland',dcUrl:DC_BASE+'2145/Rots-de-Balme.html'},
+      {name:'Canyon de Coiserette',location:'Jura (39)',commune:'Coiserette',dcUrl:DC_BASE+'2197/Coiserette.html'},
+      {name:'Gorges de la Langouette',location:'Jura (39)',commune:'Les Planches-en-Montagne',dcUrl:DC_BASE+'2201/Langouette.html'},
+      {name:'Gorges du Tapoul',location:'Cévennes (48)',commune:'Rousses',dcUrl:DC_BASE+'2159/Tapoul.html'},
+      {name:'Ruisseau de Dardu',location:'Corse-du-Sud (2A)',commune:'Piana',dcUrl:DC_BASE+'2325/Dardu.html'},
+      {name:'Baracci',location:'Corse-du-Sud (2A)',commune:'Santa-Maria-Figaniella',dcUrl:DC_BASE+'2335/Baracci.html'},
+      {name:'Ruisseau de Polischellu',location:'Bavella (2A)',commune:'Quenza',dcUrl:DC_BASE+'2349/Polischellu.html'},
+      {name:"Canyon de l'Artigue",location:'Ariège (09)',commune:'Auzat',dcUrl:DC_BASE+'2436/Artigue.html'},
+      {name:'Cañon de la Peonera (inferior)',location:'Sierra de Guara (Espagne)',commune:'Bierge',dcUrl:DC_BASE+'2788/Peonera-inferior.html'},
+      {name:'Cañón del Mascún',location:'Sierra de Guara (Espagne)',commune:'Rodellar',dcUrl:DC_BASE+'2800/Mascun.html'},
+    ];
+
+    const CANYON_DIRECTORY=[
+      ...AM_06_RAW.map(([name,slug,rating,navette,cascMax,rope,approachTime,descentTime,returnTime,cotation,forbidden,commune])=>({
+        name,location:'Alpes-Maritimes (06)',commune:commune||'',dcUrl:DC_BASE+slug,
+        rating,navette,cascMax,rope,approachTime,descentTime,returnTime,cotation,forbidden:Boolean(forbidden),
+      })),
+      ...OTHER_DIRECTORY,
+    ].sort((a,b)=>a.name.localeCompare(b.name,'fr'));
+
+    function getSampleData(){
+      return{app:'CanyonLog',version:1,lastBackupAt:null,
+        gear:[
+          {id:'gear-corde-dana',name:'Corde Dana 9mm',category:'Corde',brandModel:"Korda's Dana 9 mm (50 m)",serialNumber:'KRD-2403-881',manufactureDate:'2024-03-01',serviceStartDate:'2024-05-10',maxLifespanYears:10,lastInspectionDate:'2026-09-15',isEpi:true,notes:'Brin principal 50 m. Marques centrales nettes, gaine en excellent état.',owner:'Moi',status:'Disponible',borrower:'',outingsCount:1},
+          {id:'gear-baudrier-club',name:'Baudrier Canyon Club',category:'Baudrier',brandModel:'Petzl Canyon Club',serialNumber:'PTZ-2204-114',manufactureDate:'2022-04-01',serviceStartDate:'2022-06-15',maxLifespanYears:10,lastInspectionDate:'2025-10-12',isEpi:true,notes:'Culotte PVC intacte, sangles à inspecter au retour de prêt.',owner:'Moi',status:'Prêté',borrower:'Lucas',outingsCount:1},
+          {id:'gear-casque-boreo',name:'Casque Boreo',category:'Casque',brandModel:'Petzl Boreo M/L',serialNumber:'PTZ-1608-402',manufactureDate:'2016-08-01',serviceStartDate:'2016-10-01',maxLifespanYears:10,lastInspectionDate:'2026-02-20',isEpi:true,notes:'Durée de vie fabricant de 10 ans atteinte. À réformer avant prochaine sortie.',owner:'Moi',status:'Disponible',borrower:'',outingsCount:0},
+        ],
+        outings:[{id:'outing-greolieres',date:'2026-10-04',canyonName:'Clue de Gréolières',location:'Alpes-Maritimes (06)',team:'Lucas, Sarah',conditions:'Correct',notes:'Eau fraîche, belle visibilité dans les vasques. Amarrages en bon état, rappel final fluide.',dcUrl:DC_BASE+'21294/Greolieres.html',meteoUrl:'',gearIds:['gear-corde-dana','gear-baudrier-club']}],
+      };
+    }
+
+    const Icon=({className='w-5 h-5',strokeWidth=2,children})=><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">{children}</svg>;
+    const Icons={
+      Backpack:(p)=><Icon {...p}><path d="M4 10a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M8 21v-5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v5M8 10h8"/></Icon>,
+      Compass:(p)=><Icon {...p}><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></Icon>,
+      LayoutDashboard:(p)=><Icon {...p}><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></Icon>,
+      Plus:(p)=><Icon {...p}><path d="M5 12h14M12 5v14"/></Icon>,
+      Search:(p)=><Icon {...p}><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></Icon>,
+      X:(p)=><Icon {...p}><path d="M18 6 6 18m-12 0 12-12"/></Icon>,
+      Check:(p)=><Icon {...p}><path d="M20 6 9 17l-5-5"/></Icon>,
+      CheckCircle2:(p)=><Icon {...p}><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></Icon>,
+      AlertTriangle:(p)=><Icon {...p}><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></Icon>,
+      ShieldCheck:(p)=><Icon {...p}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></Icon>,
+      User:(p)=><Icon {...p}><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></Icon>,
+      Droplets:(p)=><Icon {...p}><path d="M7 16.3c2.2 0 4-1.83 4-4.05 0-1.16-.57-2.26-1.71-3.19S7.29 6.75 7 5.3c-.29 1.45-1.14 2.84-2.29 3.76S3 11.1 3 12.25c0 2.22 1.8 4.05 4 4.05z"/><path d="M12.56 6.6A10.97 10.97 0 0 0 14 3.02c.5 2.5 2 4.9 4 6.5s3 3.5 3 5.5a6.98 6.98 0 0 1-11.91 4.97"/></Icon>,
+      Download:(p)=><Icon {...p}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></Icon>,
+      Upload:(p)=><Icon {...p}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></Icon>,
+      FileSpreadsheet:(p)=><Icon {...p}><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h2M14 13h2M8 17h2M14 17h2"/></Icon>,
+      Printer:(p)=><Icon {...p}><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></Icon>,
+      RotateCcw:(p)=><Icon {...p}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></Icon>,
+      Trash2:(p)=><Icon {...p}><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></Icon>,
+      Edit3:(p)=><Icon {...p}><path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></Icon>,
+      ExternalLink:(p)=><Icon {...p}><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" x2="21" y1="14" y2="3"/></Icon>,
+      Copy:(p)=><Icon {...p}><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></Icon>,
+      Link2:(p)=><Icon {...p}><path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 1 1 0 10h-2M8 12h8"/></Icon>,
+      CloudSun:(p)=><Icon {...p}><path d="M12 2v2m-7.07.93 1.41 1.41M20 12h2m-2.93-7.07-1.41 1.41M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"/></Icon>,
+      Waves:(p)=><Icon {...p}><path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/></Icon>,
+      ChevronRight:(p)=><Icon {...p}><path d="m9 18 6-6-6-6"/></Icon>,
+      BookOpen:(p)=><Icon {...p}><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></Icon>,
+      Star:(p)=><Icon {...p}><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></Icon>,
+      Ban:(p)=><Icon {...p}><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></Icon>,
+    };
+
+    const generateId=(p)=>`${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`;
+    const getTodayISO=()=>{const n=new Date();return`${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}-${String(n.getDate()).padStart(2,'0')}`;};
+    function parseLocalDate(iso){if(!iso||typeof iso!=='string')return null;const p=iso.split('-');if(p.length!==3)return null;const d=new Date(+p[0],+p[1]-1,+p[2]);return Number.isNaN(d.getTime())?null:d;}
+    const formatDateFR=(iso)=>{const d=parseLocalDate(iso);return d?new Intl.DateTimeFormat('fr-FR',{day:'2-digit',month:'2-digit',year:'numeric'}).format(d):'—';};
+    const formatDateObjectFR=(d)=>d&&!Number.isNaN(d.getTime())?new Intl.DateTimeFormat('fr-FR',{day:'2-digit',month:'2-digit',year:'numeric'}).format(d):'—';
+    const addYears=(d,y)=>new Date(d.getFullYear()+y,d.getMonth(),d.getDate()),addMonths=(d,m)=>new Date(d.getFullYear(),d.getMonth()+m,d.getDate());
+    const normalizeSearch=(s)=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9\s]/g,' ').replace(/\s+/g,' ').trim();
+    function copyTextToClipboard(text){
+      if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(String(text||'')).catch(()=>{});
+      try{const ta=document.createElement('textarea');ta.value=String(text||'');ta.setAttribute('readonly','');ta.style.cssText='position:fixed;top:-9999px;left:-9999px';document.body.appendChild(ta);ta.focus();ta.select();const ok=document.execCommand('copy');document.body.removeChild(ta);return ok;}catch{return false;}
+    }
+    const isItemEpi=(i)=>typeof i?.isEpi==='boolean'?i.isEpi:!NON_EPI_CATEGORIES.includes(i?.category);
+    function computeEpiStatus(item){
+      if(!isItemEpi(item))return{isEpi:false,level:'none',shortLabel:'Hors EPI',fullLabel:'Matériel non classé EPI',reasons:[],eolDate:null,nextInspDate:null,eolReached:false,eolSoon:false,inspectionOverdue:false};
+      const n=new Date(),today=new Date(n.getFullYear(),n.getMonth(),n.getDate()),base=parseLocalDate(item.manufactureDate||item.serviceStartDate||'');
+      const eolDate=base?addYears(base,Number(item.maxLifespanYears)||10):null,last=parseLocalDate(item.lastInspectionDate),nextInspDate=last?addYears(last,1):null;
+      const eolReached=Boolean(eolDate&&today>=eolDate),eolSoon=Boolean(eolDate&&!eolReached&&eolDate<=addMonths(today,6)),inspectionOverdue=Boolean(!nextInspDate||today>nextInspDate);
+      let level='vert',shortLabel='Conforme',fullLabel='Conforme — Contrôle EPI à jour';const reasons=[];
+      if(eolReached){level='rouge';shortLabel='Rebut';fullLabel='Fin de vie atteinte — À mettre au rebut';reasons.push(`Fin de vie atteinte le ${formatDateObjectFR(eolDate)}`);}
+      else{
+        if(inspectionOverdue){level='orange';reasons.push(nextInspDate?`Contrôle dépassé (${formatDateObjectFR(nextInspDate)})`:'Aucun contrôle enregistré');}
+        if(eolSoon){level='orange';reasons.push(`Fin de vie proche (${formatDateObjectFR(eolDate)})`);}
+        if(level==='orange'){shortLabel=inspectionOverdue&&eolSoon?'Contrôle / Fin vie':eolSoon?'Fin vie < 6 mois':'À contrôler';fullLabel=reasons.join(' • ');}
+      }
+      return{isEpi:true,level,shortLabel,fullLabel,reasons,eolDate,nextInspDate,eolReached,eolSoon,inspectionOverdue};
+    }
+    function recomputeGearCounts(gl,ol){
+      const c={};(Array.isArray(ol)?ol:[]).forEach((o)=>{if(!o||typeof o!=='object')return;Array.from(new Set(Array.isArray(o.gearIds)?o.gearIds:[])).forEach((id)=>{c[id]=(c[id]||0)+1;});});
+      return(Array.isArray(gl)?gl:[]).filter((g)=>g&&typeof g==='object').map((g)=>({...g,id:g.id||generateId('gear'),outingsCount:c[g.id]||0}));
+    }
+    const sanitizeOutings=(l)=>(Array.isArray(l)?l:[]).filter((o)=>o&&typeof o==='object').map((o)=>({...o,id:o.id||generateId('outing'),gearIds:Array.isArray(o.gearIds)?o.gearIds:[]}));
+    function normalizeExternalUrl(raw){
+      let c=String(raw||'').trim();if(!c)return null;
+      if(/^http:\/\//i.test(c))c=c.replace(/^http:\/\//i,'https://');
+      else if(!/^https:\/\//i.test(c)){if(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+/i.test(c))c=`https://${c}`;else return null;}
+      try{const u=new URL(c);return u.protocol==='https:'?u.toString():null;}catch{return null;}
+    }
+    function parseDescenteCanyonLinks(raw){
+      const c=String(raw||'').trim();if(!c)return{id:null,ficheUrl:null,debitsUrl:null,valid:false};
+      const norm=normalizeExternalUrl(c.startsWith('/')?`https://www.descente-canyon.com${c}`:c);if(!norm)return{id:null,ficheUrl:null,debitsUrl:null,valid:false};
+      let u;try{u=new URL(norm);}catch{return{id:null,ficheUrl:null,debitsUrl:null,valid:false};}
+      const h=u.hostname.toLowerCase();if(h!=='descente-canyon.com'&&!h.endsWith('.descente-canyon.com'))return{id:null,ficheUrl:null,debitsUrl:null,valid:false};
+      const m=u.pathname.match(/\/canyoning\/canyon(?:-[a-z]+)?\/(\d+)/i),id=m?m[1]:null,direct=/\/canyoning\/canyon\/\d+\/[^/?#]+\.html/i.test(u.pathname);
+      return id?{id,ficheUrl:direct?norm:`https://www.descente-canyon.com/canyoning/canyon-description/${id}/topo.html`,debitsUrl:`https://www.descente-canyon.com/canyoning/canyon-debit/${id}/observations.html`,valid:true}:{id:null,ficheUrl:norm,debitsUrl:null,valid:true};
+    }
+    const buildDCGoogleSearchUrl=(n,l)=>{const q=[n,l].filter(Boolean).join(' ').trim();return q?`https://www.google.com/search?q=${encodeURIComponent(`site:descente-canyon.com/canyoning/canyon ${q}`)}`:'https://www.descente-canyon.com/canyoning/recherche';};
+    function extractDeptCode(l){const s=String(l||'').toUpperCase(),m=s.match(/\(\s*(2[AB]|0[1-9]|[1-8]\d|9[0-5])(?:\s*\/\s*(?:2[AB]|0[1-9]|[1-8]\d|9[0-5]))?\s*\)/);return m?m[1]:(s.match(/(?:^|\s)(2[AB]|0[1-9]|[1-8]\d|9[0-5])$/)?.[1]||null);}
+    function buildVigilanceInfo(l){const d=extractDeptCode(l),sl=d?VIGILANCE_DEPT_SLUGS[d]:null;return{dept:d,url:sl?`https://vigilance.meteofrance.fr/fr/${sl}`:'https://vigilance.meteofrance.fr/fr',label:d?`Vigilance ${d}`:'Vigilance'};}
+    function buildMeteoProviderUrl(pid,name,loc,commune){
+      const q=(commune||[name,loc].filter(Boolean).join(' ')).trim();
+      if(!q)return pid==='meteociel'?'https://www.meteociel.fr/':pid==='meteoblue'?'https://www.meteoblue.com/fr/meteo':pid==='windy'?'https://www.windy.com/':'https://meteofrance.com/';
+      if(pid==='meteociel')return`https://www.google.com/search?q=${encodeURIComponent(`site:meteociel.fr ${q}`)}`;
+      if(pid==='meteoblue')return`https://www.google.com/search?q=${encodeURIComponent(`site:meteoblue.com/fr/meteo ${q}`)}`;
+      if(pid==='windy')return`https://www.google.com/search?q=${encodeURIComponent(`site:windy.com ${q}`)}`;
+      return`https://www.google.com/search?q=${encodeURIComponent(`site:meteofrance.com/previsions-meteo-france ${[commune||'',name||'',loc||''].map(x=>x.trim()).filter(Boolean).slice(0,2).join(' ')}`)}`;
+    }
+    function findDirectoryEntry(name,dcUrl){
+      const dc=parseDescenteCanyonLinks(dcUrl);
+      if(dc.id){const b=CANYON_DIRECTORY.find(c=>c.dcUrl&&parseDescenteCanyonLinks(c.dcUrl).id===dc.id);if(b)return b;}
+      const nd=normalizeSearch(name);return nd?CANYON_DIRECTORY.find(c=>normalizeSearch(c.name)===nd)||null:null;
+    }
+    function resolveOutingMeteo(o,pid){
+      const custom=normalizeExternalUrl(o&&o.meteoUrl);if(custom)return{url:custom,isDirect:true,label:'Lien météo perso'};
+      const dm=findDirectoryEntry(o?.canyonName,o?.dcUrl);
+      if(pid==='meteofrance'&&dm?.commune){const cm=getCommuneMeteo(dm.commune);if(cm)return{url:cm.url,isDirect:true,label:`Météo-France • ${cm.label}`};}
+      const p=METEO_PROVIDERS.find(x=>x.id===pid)||METEO_PROVIDERS[0];
+      return{url:buildMeteoProviderUrl(p.id,o?.canyonName,o?.location,dm?.commune),isDirect:false,label:`${p.label} (auto)`};
+    }
+    const createEmptyRisk3x3=()=>({preparation:{conditions:'',terrain:'',humain:'',level:''},surSite:{conditions:'',terrain:'',humain:'',level:''},action:{conditions:'',terrain:'',humain:'',level:''},planB:''});
+    function normalizeRisk3x3(raw){
+      const b=createEmptyRisk3x3();if(!raw||typeof raw!=='object')return b;const v=['vert','orange','rouge'];
+      RISK_3X3_STEPS.forEach(st=>{const s=raw[st.id];if(s&&typeof s==='object')b[st.id]={conditions:typeof s.conditions==='string'?s.conditions:'',terrain:typeof s.terrain==='string'?s.terrain:'',humain:typeof s.humain==='string'?s.humain:'',level:v.includes(s.level)?s.level:''};});
+      b.planB=typeof raw.planB==='string'?raw.planB:'';return b;
+    }
+    function getRisk3x3Summary(raw){
+      const data=normalizeRisk3x3(raw),r={vert:1,orange:2,rouge:3},stepLevels={},stepCounts={};let filledCells=0,worstLevel=null;
+      RISK_3X3_STEPS.forEach(st=>{const s=data[st.id],cnt=['conditions','terrain','humain'].filter(k=>s[k].trim().length>0).length;filledCells+=cnt;stepCounts[st.id]=cnt;stepLevels[st.id]=s.level||'';if(s.level&&(!worstLevel||r[s.level]>r[worstLevel]))worstLevel=s.level;});
+      const hasPlanB=data.planB.trim().length>0;return{data,filledCells,stepCounts,stepLevels,worstLevel,hasPlanB,hasAny:filledCells>0||Boolean(worstLevel)||hasPlanB};
+    }
+    const escapeCSV=(v)=>`"${String(v??'').replace(/"/g,'""')}"`;
+    function downloadFile(fn,content,mime){try{const b=new Blob([content],{type:mime}),u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=fn;document.body.appendChild(a);a.click();document.body.removeChild(a);setTimeout(()=>URL.revokeObjectURL(u),1000);return true;}catch{return false;}}
+    const tryOpenExternalUrl=(u)=>{try{return Boolean(window.open(u,'_blank','noopener,noreferrer'));}catch{return false;}};
+
+    class ErrorBoundary extends Component{
+      constructor(p){super(p);this.state={hasError:false,errorMsg:''};}
+      static getDerivedStateFromError(e){return{hasError:true,errorMsg:e?.message||'Erreur inattendue'};}
+      render(){
+        if(this.state.hasError)return <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4"><div className="bg-white max-w-md w-full rounded-2xl border border-rose-200 p-6 shadow-sm space-y-3 text-center"><h1 className="text-lg font-bold text-slate-900">Erreur d'affichage</h1><p className="text-sm text-slate-600">{this.state.errorMsg}</p><button type="button" onClick={()=>{try{localStorage.removeItem(STORAGE_KEY);}catch{}window.location.reload();}} className="min-h-[44px] px-4 rounded-xl bg-teal-700 text-white text-sm font-semibold">Recharger</button></div></div>;
+        return this.props.children;
+      }
+    }
+
+    function EpiBadge({epi,compact=false}){
+      const s={vert:'bg-emerald-50 text-emerald-700 border-emerald-200/80',orange:'bg-amber-50 text-amber-800 border-amber-200',rouge:'bg-rose-50 text-rose-700 border-rose-200',none:'bg-slate-100 text-slate-500 border-slate-200'};
+      const d={vert:'bg-emerald-500',orange:'bg-amber-500',rouge:'bg-rose-500',none:'bg-slate-400'};
+      return <span className={`inline-flex items-center gap-1.5 rounded-full border font-semibold whitespace-nowrap ${s[epi.level]||s.none} ${compact?'px-2.5 py-0.5 text-[11px]':'px-3 py-1 text-xs'}`} title={epi.fullLabel}><span className={`w-1.5 h-1.5 rounded-full shrink-0 ${d[epi.level]||d.none}`}/><span>{epi.shortLabel}</span></span>;
+    }
+    function LoanPill({status,borrower}){
+      if(status==='Prêté')return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200/70"><Icons.User className="w-3 h-3 shrink-0"/><span className="truncate max-w-[140px]">Prêté{borrower?` à ${borrower}`:''}</span></span>;
+      if(status==='En sortie')return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/70"><Icons.Compass className="w-3 h-3 shrink-0"/><span>En sortie</span></span>;
+      return null;
+    }
+    const Toast=({message,type='success',onClose})=>!message?null:<div className="fixed top-4 left-1/2 -translate-x-1/2 z-[110] w-[calc(100%-2rem)] max-w-sm animate-fade-in no-print"><div className={`${type==='error'?'bg-rose-700':type==='warning'?'bg-amber-600':'bg-slate-900'} text-white rounded-xl shadow-lg px-4 py-3 flex items-center justify-between gap-3 text-sm font-medium`}><span>{message}</span><button type="button" onClick={onClose} className="p-1 -mr-1 rounded-lg hover:bg-white/15" aria-label="Fermer"><Icons.X className="w-4 h-4"/></button></div></div>;
+    const ConfirmDialog=({open,title,description,confirmLabel='Confirmer',confirmTone='danger',onConfirm,onCancel})=>!open?null:(
+      <div onClick={onCancel} className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[2px] animate-fade-in no-print"><div onClick={e=>e.stopPropagation()} className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-sm p-5 space-y-4"><div><h3 className="text-base font-bold text-slate-900">{title}</h3>{description&&<p className="text-sm text-slate-600 mt-1.5 leading-relaxed">{description}</p>}</div><div className="flex justify-end gap-2"><button type="button" onClick={onCancel} className="min-h-[42px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold">Annuler</button><button type="button" onClick={onConfirm} className={`min-h-[42px] px-4 rounded-xl text-sm font-semibold ${confirmTone==='danger'?'bg-rose-600 hover:bg-rose-700 text-white':'bg-teal-700 hover:bg-teal-800 text-white'}`}>{confirmLabel}</button></div></div></div>
+    );
+    function ExternalLinkModal({link,onClose,onCopied}){
+      const ref=useRef(null);if(!link)return null;
+      return(
+        <div onClick={onClose} className="fixed inset-0 z-[95] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[2px] animate-fade-in no-print"><div onClick={e=>e.stopPropagation()} className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md p-5 space-y-4">
+          <div className="flex items-start justify-between gap-2"><div><h3 className="text-base font-bold text-slate-900">{link.title||'Lien externe'}</h3><p className="text-xs text-slate-500 mt-1">Copiez le lien ci-dessous ou ouvrez-le directement.</p></div><button type="button" onClick={onClose} className="p-2 -mr-2 -mt-2 text-slate-400 hover:text-slate-700 rounded-xl"><Icons.X className="w-5 h-5"/></button></div>
+          <input ref={ref} type="text" readOnly value={link.url} onFocus={e=>e.target.select()} className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono"/>
+          <div className="flex flex-wrap gap-2 justify-end"><button type="button" onClick={()=>{const ok=copyTextToClipboard(link.url);if(!ok&&ref.current)ref.current.select();onCopied(ok);}} className="min-h-[42px] px-4 rounded-xl bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center gap-1.5"><Icons.Copy className="w-4 h-4"/> Copier</button><a href={link.url} target="_blank" rel="noopener noreferrer" className="min-h-[42px] px-4 rounded-xl bg-teal-700 text-white text-sm font-semibold inline-flex items-center gap-1.5"><Icons.ExternalLink className="w-4 h-4"/> Ouvrir</a></div>
+        </div></div>
+      );
+    }
+    const ImportChoiceModal=({pending,onCancel,onReplace,onMerge})=>!pending?null:(
+      <div onClick={onCancel} className="fixed inset-0 z-[85] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[2px] animate-fade-in no-print"><div onClick={e=>e.stopPropagation()} className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-sm p-5 space-y-4"><div><h3 className="text-base font-bold text-slate-900">Importer JSON</h3><p className="text-sm text-slate-600 mt-1.5">Fichier valide : <strong className="tabular-nums">{pending.gear.length}</strong> équipement(s) et <strong className="tabular-nums">{pending.outings.length}</strong> sortie(s).</p></div><div className="space-y-2"><button type="button" onClick={onMerge} className="w-full min-h-[44px] px-4 rounded-xl bg-teal-700 text-white text-sm font-semibold">Fusionner</button><button type="button" onClick={onReplace} className="w-full min-h-[44px] px-4 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-sm font-semibold">Remplacer tout</button><button type="button" onClick={onCancel} className="w-full min-h-[42px] px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold">Annuler</button></div></div></div>
+    );
+
+    function DirectoryModal({open,preferredMeteo,onClose,onSelectForOuting,onOpenExternal}){
+      const [search,setSearch]=useState(''),[only06,setOnly06]=useState(true),[minRating,setMinRating]=useState(false),[hideForbidden,setHideForbidden]=useState(false);
+      useEffect(()=>{if(open)setSearch('');},[open]);
+      const filtered=useMemo(()=>{
+        const q=normalizeSearch(search);
+        return CANYON_DIRECTORY.filter(c=>{
+          if(only06&&!/06|alpes-maritimes/i.test(`${c.location} ${c.commune||''}`))return false;
+          if(hideForbidden&&c.forbidden)return false;
+          if(minRating&&!(parseFloat(c.rating)>=2.5))return false;
+          return !q||normalizeSearch(`${c.name} ${c.location} ${c.commune||''} ${c.cotation||''} ${c.rope||''}`).includes(q);
+        });
+      },[search,only06,minRating,hideForbidden]);
+      if(!open)return null;
+      return(
+        <div onClick={onClose} className="fixed inset-0 z-[72] flex items-end sm:items-center justify-center bg-slate-900/45 backdrop-blur-[2px] animate-fade-in no-print">
+          <div onClick={e=>e.stopPropagation()} className="bg-white w-full sm:max-w-xl sm:rounded-2xl rounded-t-3xl h-[88vh] flex flex-col shadow-2xl animate-slide-up">
+            <div className="flex items-start justify-between gap-2 px-5 py-4 border-b border-slate-100 shrink-0">
+              <div><h2 className="text-base font-bold text-slate-900">Annuaire Descente-Canyon</h2><p className="text-xs text-slate-500 mt-0.5 tabular-nums">{filtered.length} / {CANYON_DIRECTORY.length} canyons avec liens directs DC & météo</p></div>
+              <button type="button" onClick={onClose} className="p-2 -mr-2 rounded-xl text-slate-400 hover:bg-slate-100"><Icons.X className="w-5 h-5"/></button>
+            </div>
+            <div className="px-4 py-3 border-b border-slate-100 space-y-2.5 shrink-0">
+              <div className="relative"><Icons.Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"/><input type="text" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Nom, commune, cotation (ex: v3a3), corde..." className="w-full min-h-[42px] pl-10 pr-9 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-teal-600 outline-none text-sm"/>{search&&<button type="button" onClick={()=>setSearch('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400"><Icons.X className="w-4 h-4"/></button>}</div>
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <button type="button" onClick={()=>setOnly06(v=>!v)} className={`shrink-0 min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold ${only06?'bg-teal-700 text-white':'bg-slate-100 text-slate-600'}`}>Alpes-Maritimes (06)</button>
+                <button type="button" onClick={()=>setMinRating(v=>!v)} className={`shrink-0 min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold ${minRating?'bg-amber-500 text-white':'bg-slate-100 text-slate-600'}`}>Note ≥ 2.5/4</button>
+                <button type="button" onClick={()=>setHideForbidden(v=>!v)} className={`shrink-0 min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold ${hideForbidden?'bg-slate-800 text-white':'bg-slate-100 text-slate-600'}`}>Masquer interdits</button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2">
+              {filtered.length===0?<p className="text-center py-10 text-sm text-slate-500">Aucun canyon trouvé.</p>:filtered.map(c=>{
+                const dc=parseDescenteCanyonLinks(c.dcUrl),mt=resolveOutingMeteo({canyonName:c.name,location:c.location,dcUrl:c.dcUrl},preferredMeteo);
+                return(
+                  <div key={c.dcUrl||c.name} className={`rounded-2xl border p-3.5 space-y-2 ${c.forbidden?'bg-rose-50/40 border-rose-200':'bg-white border-slate-200/90'}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0"><div className="flex items-center gap-1.5 flex-wrap"><p className="text-sm font-bold text-slate-900">{c.name}</p>{c.forbidden&&<span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold"><Icons.Ban className="w-3 h-3"/> Interdit</span>}</div><p className="text-xs text-slate-500 truncate mt-0.5">{c.commune?`${c.commune} • `:''}{c.location}</p></div>
+                      {c.rating&&<span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold tabular-nums"><Icons.Star className="w-3 h-3"/> {c.rating}</span>}
+                    </div>
+                    {(c.cotation||c.rope||c.descentTime||c.cascMax||c.navette)&&<div className="flex flex-wrap gap-1.5 text-[11px] text-slate-600 tabular-nums">{c.cotation&&<span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 font-semibold">{c.cotation}</span>}{c.rope&&<span className="px-2 py-0.5 rounded bg-slate-100">Corde {c.rope}</span>}{c.cascMax&&<span className="px-2 py-0.5 rounded bg-slate-100">Cmax {c.cascMax}</span>}{c.descentTime&&<span className="px-2 py-0.5 rounded bg-slate-100">Desc. {c.descentTime}</span>}{c.approachTime&&<span className="px-2 py-0.5 rounded bg-slate-100">App. {c.approachTime}</span>}{c.navette&&c.navette!=='non'&&c.navette!=='?'&&<span className="px-2 py-0.5 rounded bg-slate-100">Nav. {c.navette}</span>}</div>}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <button type="button" onClick={()=>onSelectForOuting(c)} className="min-h-[32px] px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold inline-flex items-center gap-1"><Icons.Plus className="w-3.5 h-3.5"/> Sortie</button>
+                      {dc.ficheUrl&&<button type="button" onClick={()=>onOpenExternal(dc.ficheUrl,`Topo DC — ${c.name}`)} className="min-h-[32px] px-2.5 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"><Icons.ExternalLink className="w-3 h-3"/> Topo DC</button>}
+                      {dc.debitsUrl&&<button type="button" onClick={()=>onOpenExternal(dc.debitsUrl,`Débits DC — ${c.name}`)} className="min-h-[32px] px-2.5 rounded-lg bg-slate-100 hover:bg-cyan-50 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"><Icons.Droplets className="w-3 h-3"/> Débits</button>}
+                      <button type="button" onClick={()=>onOpenExternal(mt.url,`Météo — ${c.name}`)} className="min-h-[32px] px-2.5 rounded-lg bg-slate-100 hover:bg-sky-50 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"><Icons.CloudSun className="w-3 h-3"/> Météo</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function GearModal({open,item,outings,onClose,onSave,onDelete}){
+      const isEdit=Boolean(item&&item.id);
+      const [form,setForm]=useState({name:'',category:'Corde',brandModel:'',serialNumber:'',manufactureDate:'',serviceStartDate:getTodayISO(),maxLifespanYears:10,lastInspectionDate:getTodayISO(),isEpi:true,notes:'',owner:'Moi',status:'Disponible',borrower:''});
+      const [error,setError]=useState('');
+      useEffect(()=>{
+        if(!open)return;setError('');
+        if(isEdit)setForm({name:item.name||'',category:item.category||'Corde',brandModel:item.brandModel||'',serialNumber:item.serialNumber||'',manufactureDate:item.manufactureDate||'',serviceStartDate:item.serviceStartDate||'',maxLifespanYears:item.maxLifespanYears||10,lastInspectionDate:item.lastInspectionDate||'',isEpi:isItemEpi(item),notes:item.notes||'',owner:item.owner||'Moi',status:item.status||'Disponible',borrower:item.borrower||''});
+        else setForm({name:'',category:'Corde',brandModel:'',serialNumber:'',manufactureDate:'',serviceStartDate:getTodayISO(),maxLifespanYears:10,lastInspectionDate:getTodayISO(),isEpi:true,notes:'',owner:'Moi',status:'Disponible',borrower:''});
+      },[open,item,isEdit]);
+      const epiPreview=useMemo(()=>computeEpiStatus(form),[form]);
+      const relatedOutings=useMemo(()=>isEdit?(outings||[]).filter(o=>Array.isArray(o.gearIds)&&o.gearIds.includes(item.id)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')):[],[isEdit,item,outings]);
+      if(!open)return null;
+      const handleSubmit=(e)=>{
+        e.preventDefault();if(!form.name.trim()){setError('Le nom est obligatoire.');return;}
+        onSave({...(isEdit?item:{}),...form,name:form.name.trim(),brandModel:form.brandModel.trim(),serialNumber:form.serialNumber.trim(),owner:form.owner.trim()||'Moi',borrower:form.status==='Prêté'?form.borrower.trim():'',maxLifespanYears:Math.max(1,Number(form.maxLifespanYears)||10)});
+      };
+      return(
+        <div onClick={onClose} className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-slate-900/45 backdrop-blur-[2px] animate-fade-in no-print">
+          <div onClick={e=>e.stopPropagation()} className="bg-white w-full sm:max-w-lg sm:rounded-2xl rounded-t-3xl max-h-[92vh] flex flex-col shadow-2xl animate-slide-up">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0"><div><h2 className="text-base font-bold text-slate-900">{isEdit?'Modifier la fiche':'Nouvel équipement'}</h2><div className="mt-1 flex items-center gap-2"><EpiBadge epi={epiPreview} compact/>{isEdit&&<span className="text-[11px] text-slate-500 tabular-nums">{relatedOutings.length} sortie{relatedOutings.length>1?'s':''}</span>}</div></div><button type="button" onClick={onClose} className="p-2 rounded-xl text-slate-400 hover:bg-slate-100"><Icons.X className="w-5 h-5"/></button></div>
+            <form id="gear-form" onSubmit={handleSubmit} className="overflow-y-auto p-5 space-y-4">
+              {error&&<div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">{error}</div>}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2"><label className="block text-xs font-bold text-slate-700 mb-1">Nom *</label><input type="text" value={form.name} onChange={e=>setForm(p=>({...p,name:e.target.value}))} placeholder="Ex: Corde Dana 9mm (50m)" className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-teal-600 outline-none text-sm"/></div>
+                <div><label className="block text-xs font-bold text-slate-700 mb-1">Catégorie</label><select value={form.category} onChange={e=>{const c=e.target.value;setForm(p=>({...p,category:c,isEpi:isEdit?p.isEpi:!NON_EPI_CATEGORIES.includes(c)}));}} className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50/70 outline-none text-sm">{CATEGORIES.map(c=><option key={c} value={c}>{c}</option>)}</select></div>
+                <div><label className="block text-xs font-bold text-slate-700 mb-1">Marque / Modèle</label><input type="text" value={form.brandModel} onChange={e=>setForm(p=>({...p,brandModel:e.target.value}))} className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-slate-50/70 outline-none text-sm"/></div>
+                <div className="sm:col-span-2"><label className="block text-xs font-bold text-slate-700 mb-1">Numéro de série</label><input type="text" value={form.serialNumber} onChange={e=>setForm(p=>({...p,serialNumber:e.target.value}))} className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-slate-50/70 outline-none text-sm font-mono"/></div>
+              </div>
+              <div className="pt-3 border-t border-slate-100 space-y-3">
+                <div className="flex items-center justify-between"><p className="text-xs font-bold uppercase tracking-wider text-teal-700">Suivi EPI</p><label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer"><input type="checkbox" checked={form.isEpi} onChange={e=>setForm(p=>({...p,isEpi:e.target.checked}))} className="rounded text-teal-700"/>Classé EPI</label></div>
+                {form.isEpi?(
+                  <>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div><label className="block text-xs font-semibold text-slate-600 mb-1">Fabrication</label><input type="date" value={form.manufactureDate} onChange={e=>setForm(p=>({...p,manufactureDate:e.target.value}))} className="w-full min-h-[42px] px-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs"/></div>
+                      <div><label className="block text-xs font-semibold text-slate-600 mb-1">Mise en service</label><input type="date" value={form.serviceStartDate} onChange={e=>setForm(p=>({...p,serviceStartDate:e.target.value}))} className="w-full min-h-[42px] px-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs"/></div>
+                      <div><label className="block text-xs font-semibold text-slate-600 mb-1">Durée de vie (ans)</label><input type="number" min="1" max="30" value={form.maxLifespanYears} onChange={e=>setForm(p=>({...p,maxLifespanYears:e.target.value}))} className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 bg-slate-50/70 text-sm tabular-nums"/></div>
+                      <div><label className="block text-xs font-semibold text-slate-600 mb-1">Dernier contrôle</label><input type="date" value={form.lastInspectionDate} onChange={e=>setForm(p=>({...p,lastInspectionDate:e.target.value}))} className="w-full min-h-[42px] px-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs"/></div>
+                    </div>
+                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 text-[11px] text-slate-600 flex flex-wrap gap-x-4"><span>Fin vie : <strong className="tabular-nums">{formatDateObjectFR(epiPreview.eolDate)}</strong></span><span>Prochain contrôle : <strong className="tabular-nums">{formatDateObjectFR(epiPreview.nextInspDate)}</strong></span></div>
+                  </>
+                ):<p className="text-xs text-slate-500 bg-slate-50 rounded-xl px-3 py-2 border border-slate-200/70">Suivi hors réglementation EPI.</p>}
+              </div>
+              <div className="pt-3 border-t border-slate-100 grid grid-cols-2 gap-3">
+                <div><label className="block text-xs font-semibold text-slate-600 mb-1">Propriétaire</label><input type="text" value={form.owner} onChange={e=>setForm(p=>({...p,owner:e.target.value}))} className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 bg-slate-50/70 text-sm"/></div>
+                <div><label className="block text-xs font-semibold text-slate-600 mb-1">Statut</label><select value={form.status} onChange={e=>setForm(p=>({...p,status:e.target.value}))} className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 bg-slate-50/70 text-sm">{STATUS_OPTIONS.map(s=><option key={s} value={s}>{s}</option>)}</select></div>
+                {form.status==='Prêté'&&<div className="col-span-2"><label className="block text-xs font-semibold text-slate-600 mb-1">Prêté à</label><input type="text" value={form.borrower} onChange={e=>setForm(p=>({...p,borrower:e.target.value}))} className="w-full min-h-[42px] px-3 rounded-xl border border-sky-200 bg-sky-50/40 text-sm"/></div>}
+              </div>
+              <div><label className="block text-xs font-bold text-slate-700 mb-1">Notes</label><textarea rows="2" value={form.notes} onChange={e=>setForm(p=>({...p,notes:e.target.value}))} className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50/70 text-sm resize-none"/></div>
+              {relatedOutings.length>0&&<div className="pt-2 border-t border-slate-100 space-y-1.5 max-h-28 overflow-y-auto"><p className="text-xs font-bold text-slate-700">Sorties ({relatedOutings.length})</p>{relatedOutings.map(o=><div key={o.id} className="text-xs bg-slate-50 rounded-lg px-3 py-1.5 flex justify-between gap-2"><span className="font-semibold truncate">{o.canyonName}</span><span className="text-slate-500 tabular-nums shrink-0">{formatDateFR(o.date)}</span></div>)}</div>}
+            </form>
+            <div className="p-4 border-t border-slate-100 flex items-center justify-between gap-2 shrink-0 safe-pb">
+              {isEdit?<button type="button" onClick={()=>onDelete(item)} className="min-h-[44px] px-3 rounded-xl text-rose-600 hover:bg-rose-50 text-sm font-semibold inline-flex items-center gap-1.5"><Icons.Trash2 className="w-4 h-4"/> Supprimer</button>:<span/>}
+              <div className="flex gap-2"><button type="button" onClick={onClose} className="min-h-[44px] px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold">Annuler</button><button type="submit" form="gear-form" className="min-h-[44px] px-5 rounded-xl bg-teal-700 text-white text-sm font-semibold">Enregistrer</button></div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function OutingModal({open,outing,prefillCanyon,gear,outings,preferredMeteo,onChangePreferredMeteo,onClose,onSave,onDelete,onOpenExternal}){
+      const isEdit=Boolean(outing&&outing.id);
+      const [form,setForm]=useState({date:getTodayISO(),canyonName:'',location:'',team:'',conditions:'',notes:'',dcUrl:'',meteoUrl:'',gearIds:[]});
+      const [gearSearch,setGearSearch]=useState(''),[markInUse,setMarkInUse]=useState(false),[showSuggestions,setShowSuggestions]=useState(false),[dcAuto,setDcAuto]=useState(false),[error,setError]=useState('');
+      const boxRef=useRef(null);
+      useEffect(()=>{
+        if(!open)return;setGearSearch('');setMarkInUse(false);setShowSuggestions(false);setError('');
+        if(isEdit){setForm({date:outing.date||getTodayISO(),canyonName:outing.canyonName||'',location:outing.location||'',team:outing.team||'',conditions:outing.conditions||'',notes:outing.notes||'',dcUrl:outing.dcUrl||'',meteoUrl:outing.meteoUrl||'',gearIds:Array.isArray(outing.gearIds)?[...outing.gearIds]:[]});setDcAuto(false);}
+        else if(prefillCanyon){setForm({date:getTodayISO(),canyonName:prefillCanyon.name||'',location:prefillCanyon.location||'',team:'',conditions:'',notes:'',dcUrl:prefillCanyon.dcUrl||'',meteoUrl:'',gearIds:[]});setDcAuto(Boolean(prefillCanyon.dcUrl));}
+        else{setForm({date:getTodayISO(),canyonName:'',location:'',team:'',conditions:'',notes:'',dcUrl:'',meteoUrl:'',gearIds:[]});setDcAuto(false);}
+      },[open,outing,prefillCanyon,isEdit]);
+      useEffect(()=>{if(!showSuggestions)return;const f=e=>{if(boxRef.current&&!boxRef.current.contains(e.target))setShowSuggestions(false);};document.addEventListener('pointerdown',f);return()=>document.removeEventListener('pointerdown',f);},[showSuggestions]);
+      const combined=useMemo(()=>{
+        const seen=new Set(),arr=[];
+        (outings||[]).forEach(o=>{const k=normalizeSearch(o.canyonName);if(!k||!o.dcUrl||seen.has(k))return;seen.add(k);const d=findDirectoryEntry(o.canyonName,o.dcUrl);arr.push({...(d||{}),name:o.canyonName,location:o.location||d?.location||'',dcUrl:o.dcUrl,fromHistory:true});});
+        CANYON_DIRECTORY.forEach(c=>{const k=normalizeSearch(c.name)+'|'+(parseDescenteCanyonLinks(c.dcUrl).id||'');if(seen.has(k))return;seen.add(k);arr.push({...c,fromHistory:false});});
+        return arr;
+      },[outings]);
+      const suggestions=useMemo(()=>{const q=normalizeSearch(form.canyonName);return q?combined.filter(c=>normalizeSearch(`${c.name} ${c.location} ${c.commune||''} ${c.cotation||''}`).includes(q)).slice(0,12):combined.slice(0,8);},[form.canyonName,combined]);
+      const match=useMemo(()=>findDirectoryEntry(form.canyonName,form.dcUrl),[form.canyonName,form.dcUrl]);
+      const fGear=useMemo(()=>{const q=normalizeSearch(gearSearch);return q?gear.filter(g=>normalizeSearch(`${g.name} ${g.category} ${g.brandModel}`).includes(q)):gear;},[gear,gearSearch]);
+      const dcP=parseDescenteCanyonLinks(form.dcUrl),meteoR=resolveOutingMeteo(form,preferredMeteo),vig=buildVigilanceInfo(form.location);
+      if(!open)return null;
+      const pick=(e)=>{setForm(p=>({...p,canyonName:e.name,location:e.location||p.location,dcUrl:e.dcUrl||p.dcUrl}));setDcAuto(Boolean(e.dcUrl));setShowSuggestions(false);};
+      const hasTech=match&&(match.cotation||match.rope||match.descentTime||match.forbidden||match.rating);
+      return(
+        <div onClick={onClose} className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-slate-900/45 backdrop-blur-[2px] animate-fade-in no-print">
+          <div onClick={e=>e.stopPropagation()} className="bg-white w-full sm:max-w-lg sm:rounded-2xl rounded-t-3xl max-h-[92vh] flex flex-col shadow-2xl animate-slide-up">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0"><h2 className="text-base font-bold text-slate-900">{isEdit?'Modifier la sortie':'Nouvelle sortie canyon'}</h2><button type="button" onClick={onClose} className="p-2 rounded-xl text-slate-400 hover:bg-slate-100"><Icons.X className="w-5 h-5"/></button></div>
+            <form id="outing-form" onSubmit={e=>{e.preventDefault();if(!form.canyonName.trim()){setError('Saisissez le nom du canyon.');return;}onSave({...(isEdit?outing:{}),...form,canyonName:form.canyonName.trim(),location:form.location.trim(),team:form.team.trim(),conditions:form.conditions.trim(),notes:form.notes.trim(),dcUrl:form.dcUrl.trim(),meteoUrl:form.meteoUrl.trim()},markInUse);}} className="overflow-y-auto p-5 space-y-4">
+              {error&&<div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">{error}</div>}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className={isEdit?'':'sm:col-span-2'}><label className="block text-xs font-bold text-slate-700 mb-1">Date</label><input type="date" value={form.date} onChange={e=>setForm(p=>({...p,date:e.target.value}))} className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50/70 text-sm"/></div>
+                {isEdit&&<div><label className="block text-xs font-bold text-slate-700 mb-1">Débit observé</label><select value={form.conditions} onChange={e=>setForm(p=>({...p,conditions:e.target.value}))} className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50/70 text-sm"><option value="">Non observé</option>{FLOW_CONDITIONS.map(c=><option key={c} value={c}>{c}</option>)}</select></div>}
+                <div ref={boxRef} className="sm:col-span-2 relative">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Canyon * <span className="font-normal text-slate-400">({CANYON_DIRECTORY.length} fiches directes)</span></label>
+                  <input type="text" value={form.canyonName} onFocus={()=>setShowSuggestions(true)} onChange={e=>{setForm(p=>({...p,canyonName:e.target.value}));setShowSuggestions(true);setDcAuto(false);}} placeholder="Ex: Maglia, Auvare, Peïra, Louch..." className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-teal-600 outline-none text-sm"/>
+                  {showSuggestions&&suggestions.length>0&&<div className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg z-30 max-h-60 overflow-y-auto divide-y divide-slate-100">{suggestions.map(en=>(
+                    <button key={en.dcUrl||en.name} type="button" onClick={()=>pick(en)} className="w-full text-left px-3.5 py-2.5 hover:bg-teal-50/70 flex items-center justify-between gap-2">
+                      <div className="min-w-0"><p className="text-sm font-semibold text-slate-900 truncate">{en.name}{en.forbidden&&<span className="ml-1.5 text-[10px] font-bold text-rose-600">INTERDIT</span>}</p><p className="text-[11px] text-slate-500 truncate">{en.cotation?`${en.cotation} • `:''}{en.rope?`Corde ${en.rope} • `:''}{en.commune?`${en.commune} • `:''}{en.location}</p></div>
+                      <span className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full ${en.fromHistory?'bg-teal-50 text-teal-700 border border-teal-200':'bg-slate-100 text-slate-600'}`}>{en.fromHistory?'Déjà fait':(en.rating?`${en.rating}/4`:'DC')}</span>
+                    </button>
+                  ))}</div>}
+                </div>
+                {hasTech&&<div className={`sm:col-span-2 rounded-xl border px-3 py-2 flex flex-wrap gap-1.5 text-[11px] tabular-nums ${match.forbidden?'bg-rose-50 border-rose-200 text-rose-800':'bg-teal-50/60 border-teal-200/80 text-teal-900'}`}>{match.forbidden&&<span className="font-bold inline-flex items-center gap-1"><Icons.Ban className="w-3.5 h-3.5"/> Interdit sur DC</span>}{match.cotation&&<span className="font-bold">{match.cotation}</span>}{match.rope&&<span>• Corde {match.rope}</span>}{match.cascMax&&<span>• Cmax {match.cascMax}</span>}{match.descentTime&&<span>• Desc. {match.descentTime}</span>}{match.rating&&<span>• Note {match.rating}/4</span>}</div>}
+                <div><label className="block text-xs font-bold text-slate-700 mb-1">Massif / Lieu</label><input type="text" value={form.location} onChange={e=>setForm(p=>({...p,location:e.target.value}))} className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-slate-50/70 text-sm"/></div>
+                <div><label className="block text-xs font-bold text-slate-700 mb-1">Équipiers</label><input type="text" value={form.team} onChange={e=>setForm(p=>({...p,team:e.target.value}))} placeholder="Lucas, Sarah" className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-slate-50/70 text-sm"/></div>
+              </div>
+              <div className="space-y-2 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between"><label className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-teal-700"><Icons.Link2 className="w-3.5 h-3.5"/> Descente-Canyon</label><button type="button" onClick={()=>onOpenExternal(buildDCGoogleSearchUrl(form.canyonName,form.location),`Chercher ${form.canyonName||'canyon'}`)} className="text-[11px] font-semibold text-teal-700 inline-flex items-center gap-1"><Icons.Search className="w-3 h-3"/> Chercher</button></div>
+                <input type="text" inputMode="url" value={form.dcUrl} onChange={e=>{setForm(p=>({...p,dcUrl:e.target.value}));setDcAuto(false);}} placeholder="Auto-rempli dès la sélection d'un canyon..." className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs"/>
+                {dcP.id&&<div className="flex flex-wrap items-center gap-2 text-[11px]"><span className="font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">{dcAuto?`Auto • #${dcP.id}`:`#${dcP.id}`}</span><button type="button" onClick={()=>onOpenExternal(dcP.ficheUrl,'Topo DC')} className="font-semibold text-teal-700 hover:underline inline-flex items-center gap-1">Topo DC <Icons.ExternalLink className="w-3 h-3"/></button><button type="button" onClick={()=>onOpenExternal(dcP.debitsUrl,'Débits DC')} className="font-semibold text-sky-700 hover:underline inline-flex items-center gap-1">Débits DC <Icons.ExternalLink className="w-3 h-3"/></button></div>}
+              </div>
+              <div className="space-y-2 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between"><label className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-700"><Icons.CloudSun className="w-3.5 h-3.5"/> Météo & Vigilance</label><button type="button" onClick={()=>onOpenExternal(vig.url,vig.label)} className="text-[11px] font-semibold text-amber-700 inline-flex items-center gap-1"><Icons.AlertTriangle className="w-3 h-3"/> {vig.label}</button></div>
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">{METEO_PROVIDERS.map(pr=><button key={pr.id} type="button" onClick={()=>onChangePreferredMeteo(pr.id)} className={`shrink-0 min-h-[30px] px-2.5 rounded-full text-[11px] font-semibold border ${preferredMeteo===pr.id?'bg-sky-700 text-white border-sky-700':'bg-sky-50/60 text-sky-800 border-sky-200'}`}>{pr.label}</button>)}</div>
+                <input type="text" inputMode="url" value={form.meteoUrl} onChange={e=>setForm(p=>({...p,meteoUrl:e.target.value}))} placeholder="Auto selon le fournisseur choisi, ou lien perso..." className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs"/>
+                <div className="flex flex-wrap items-center gap-2 text-[11px]"><span className={`font-semibold px-2 py-0.5 rounded-full border ${meteoR.isDirect?'bg-sky-50 text-sky-700 border-sky-200':'bg-slate-50 text-slate-600 border-slate-200'}`}>{meteoR.label}</span><button type="button" onClick={()=>onOpenExternal(meteoR.url,meteoR.label)} className="font-semibold text-sky-700 hover:underline inline-flex items-center gap-1">Ouvrir <Icons.ExternalLink className="w-3 h-3"/></button></div>
+              </div>
+              <div className="space-y-2 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between"><label className="text-xs font-bold uppercase tracking-wider text-slate-700">Matériel ({form.gearIds.length})</label>{form.gearIds.length>0&&<button type="button" onClick={()=>setForm(p=>({...p,gearIds:[]}))} className="text-[11px] font-semibold text-slate-400">Décocher</button>}</div>
+                {gear.length>4&&<input type="text" value={gearSearch} onChange={e=>setGearSearch(e.target.value)} placeholder="Filtrer le matériel..." className="w-full min-h-[36px] px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs"/>}
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">{fGear.map(g=>{const ck=form.gearIds.includes(g.id),ep=computeEpiStatus(g);return <button key={g.id} type="button" onClick={()=>setForm(p=>({...p,gearIds:ck?p.gearIds.filter(x=>x!==g.id):[...p.gearIds,g.id]}))} className={`w-full text-left px-3 py-2 rounded-xl border flex items-center gap-3 ${ck?'bg-teal-50/70 border-teal-400':'bg-white border-slate-200'}`}><span className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${ck?'bg-teal-700 border-teal-700 text-white':'border-slate-300'}`}>{ck&&<Icons.Check className="w-3.5 h-3.5" strokeWidth={3}/>}</span><div className="min-w-0 flex-1"><p className="text-sm font-semibold truncate">{g.name}</p><p className="text-[11px] text-slate-500 truncate">{g.category} • {g.owner}</p></div><EpiBadge epi={ep} compact/></button>;})}</div>
+                {form.gearIds.length>0&&<label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer"><input type="checkbox" checked={markInUse} onChange={e=>setMarkInUse(e.target.checked)} className="rounded text-teal-700"/>Passer en statut « En sortie »</label>}
+              </div>
+              <div><label className="block text-xs font-bold text-slate-700 mb-1">{isEdit?'Notes / Observations':'Notes de préparation'}</label><textarea rows="2" value={form.notes} onChange={e=>setForm(p=>({...p,notes:e.target.value}))} placeholder={isEdit?"Eau, amarrages, échappatoires, horaire...":"Logistique, RDV, horaire prévu..."} className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50/70 text-sm resize-none"/></div>
+            </form>
+            <div className="p-4 border-t border-slate-100 flex items-center justify-between shrink-0 safe-pb">
+              {isEdit?<button type="button" onClick={()=>onDelete(outing)} className="min-h-[44px] px-3 rounded-xl text-rose-600 hover:bg-rose-50 text-sm font-semibold inline-flex items-center gap-1.5"><Icons.Trash2 className="w-4 h-4"/> Supprimer</button>:<span/>}
+              <div className="flex gap-2"><button type="button" onClick={onClose} className="min-h-[44px] px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold">Annuler</button><button type="submit" form="outing-form" className="min-h-[44px] px-5 rounded-xl bg-teal-700 text-white text-sm font-semibold">Enregistrer</button></div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function Risk3x3Modal({open,outing,preferredMeteo,onOpenExternal,onClose,onSave}){
+      const [draft,setDraft]=useState(createEmptyRisk3x3),[tab,setTab]=useState('preparation');
+      useEffect(()=>{if(!open||!outing)return;const n=normalizeRisk3x3(outing.risk3x3);setDraft(n);const f=id=>Boolean(n[id].level||n[id].conditions.trim()||n[id].terrain.trim()||n[id].humain.trim());setTab(!f('preparation')?'preparation':!f('surSite')?'surSite':!f('action')?'action':'synthese');},[open,outing]);
+      const sum=useMemo(()=>getRisk3x3Summary(draft),[draft]);if(!open||!outing)return null;
+      const dc=parseDescenteCanyonLinks(outing.dcUrl),mt=resolveOutingMeteo(outing,preferredMeteo),vig=buildVigilanceInfo(outing.location);
+      const si=RISK_3X3_STEPS.findIndex(s=>s.id===tab),cur=si>=0?RISK_3X3_STEPS[si]:null,nxt=si>=0&&si<2?RISK_3X3_STEPS[si+1].id:'synthese';
+      return(
+        <div onClick={onClose} className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-[2px] animate-fade-in no-print">
+          <div onClick={e=>e.stopPropagation()} className="bg-white w-full sm:max-w-lg sm:rounded-2xl rounded-t-3xl max-h-[92vh] flex flex-col shadow-2xl animate-slide-up">
+            <div className="flex items-start justify-between gap-2 px-5 py-4 border-b border-slate-100 shrink-0"><div><div className="flex items-center gap-2"><h2 className="text-base font-bold text-slate-900">Analyse 3×3</h2>{sum.worstLevel&&<span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${RISK_3X3_LEVELS[sum.worstLevel].pill}`}><span className={`w-1.5 h-1.5 rounded-full ${RISK_3X3_LEVELS[sum.worstLevel].dot}`}/>{RISK_3X3_LEVELS[sum.worstLevel].label}</span>}</div><p className="text-xs text-slate-500 mt-0.5 truncate">{outing.canyonName}</p></div><button type="button" onClick={onClose} className="p-2 rounded-xl text-slate-400 hover:bg-slate-100"><Icons.X className="w-5 h-5"/></button></div>
+            <div className="px-4 pt-3 pb-2 border-b border-slate-100 shrink-0 space-y-2">
+              <div className="grid grid-cols-4 gap-1.5">
+                {RISK_3X3_STEPS.map(s=><button key={s.id} type="button" onClick={()=>setTab(s.id)} className={`min-h-[40px] rounded-xl border text-[11px] font-semibold flex flex-col items-center justify-center ${tab===s.id?'bg-teal-700 text-white border-teal-700':'bg-slate-50 text-slate-600 border-slate-200'}`}><span className="inline-flex items-center gap-1"><span className={`w-1.5 h-1.5 rounded-full ${sum.stepLevels[s.id]?RISK_3X3_LEVELS[sum.stepLevels[s.id]].dot:sum.stepCounts[s.id]>0?'bg-teal-400':'bg-slate-300'}`}/>{s.short}</span><span className="text-[10px] opacity-75 tabular-nums">{sum.stepCounts[s.id]||0}/3</span></button>)}
+                <button type="button" onClick={()=>setTab('synthese')} className={`min-h-[40px] rounded-xl border text-[11px] font-semibold flex flex-col items-center justify-center ${tab==='synthese'?'bg-slate-800 text-white border-slate-800':'bg-slate-50 text-slate-600 border-slate-200'}`}><span>Vue</span><span className="text-[10px] opacity-75 tabular-nums">{sum.filledCells}/9</span></button>
+              </div>
+              {tab==='preparation'&&<div className="flex flex-wrap gap-1.5"><button type="button" onClick={()=>onOpenExternal(mt.url,mt.label)} className="px-2.5 py-1 rounded-lg bg-sky-50 text-sky-800 text-[11px] font-semibold inline-flex items-center gap-1"><Icons.CloudSun className="w-3 h-3"/> Météo</button><button type="button" onClick={()=>onOpenExternal(vig.url,vig.label)} className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 text-[11px] font-semibold inline-flex items-center gap-1"><Icons.AlertTriangle className="w-3 h-3"/> {vig.label}</button>{dc.debitsUrl&&<button type="button" onClick={()=>onOpenExternal(dc.debitsUrl,'Débits DC')} className="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-800 text-[11px] font-semibold inline-flex items-center gap-1"><Icons.Droplets className="w-3 h-3"/> Débits</button>}</div>}
+            </div>
+            <form id="risk-form" onSubmit={e=>{e.preventDefault();const c=createEmptyRisk3x3();RISK_3X3_STEPS.forEach(s=>{c[s.id]={conditions:draft[s.id].conditions.trim(),terrain:draft[s.id].terrain.trim(),humain:draft[s.id].humain.trim(),level:draft[s.id].level};});c.planB=draft.planB.trim();onSave(outing.id,c);}} className="overflow-y-auto p-5 space-y-3">
+              {cur?(
+                <>
+                  <p className="text-xs text-slate-500"><strong className="text-teal-700 uppercase">{cur.label}</strong> — {cur.subtitle}</p>
+                  {RISK_3X3_FACTORS.map(f=><div key={f.id}><label className="block text-xs font-bold text-slate-700 mb-1">{f.label}</label><textarea rows="2" value={draft[cur.id][f.id]} onChange={e=>setDraft(p=>({...p,[cur.id]:{...p[cur.id],[f.id]:e.target.value}}))} placeholder={f.placeholders[cur.id]} className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50/70 text-sm resize-none"/></div>)}
+                  <div className="pt-1 space-y-2"><div className="flex justify-between"><span className="text-xs font-bold text-slate-700">Décision</span><button type="button" onClick={()=>setTab(nxt)} className="text-[11px] font-semibold text-teal-700">{nxt==='synthese'?'Vue synthèse →':'Suivant →'}</button></div><div className="grid grid-cols-3 gap-2">{Object.values(RISK_3X3_LEVELS).map(l=><button key={l.id} type="button" onClick={()=>setDraft(p=>({...p,[cur.id]:{...p[cur.id],level:p[cur.id].level===l.id?'':l.id}}))} className={`min-h-[40px] rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${draft[cur.id].level===l.id?l.activeBtn:'bg-white text-slate-600 border-slate-200'}`}><span className={`w-2 h-2 rounded-full ${draft[cur.id].level===l.id?'bg-white':l.dot}`}/>{l.label}</button>)}</div></div>
+                </>
+              ):RISK_3X3_STEPS.map(s=><button key={s.id} type="button" onClick={()=>setTab(s.id)} className="w-full text-left rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-1"><div className="flex justify-between text-xs font-bold"><span>{s.label}</span>{draft[s.id].level&&<span className={`px-2 py-0.5 rounded-full border text-[10px] ${RISK_3X3_LEVELS[draft[s.id].level].pill}`}>{RISK_3X3_LEVELS[draft[s.id].level].label}</span>}</div>{RISK_3X3_FACTORS.map(f=><p key={f.id} className="text-[11px] text-slate-600"><strong>{f.label} :</strong> {draft[s.id][f.id].trim()||'—'}</p>)}</button>)}
+              <div className="pt-2 border-t border-slate-100"><label className="block text-xs font-bold text-slate-700 mb-1">Plan B / Échappatoire</label><textarea rows="2" value={draft.planB} onChange={e=>setDraft(p=>({...p,planB:e.target.value}))} className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50/70 text-sm resize-none"/></div>
+            </form>
+            <div className="p-4 border-t border-slate-100 flex items-center justify-between shrink-0 safe-pb"><span className="text-[11px] text-slate-500 tabular-nums">{sum.filledCells}/9</span><div className="flex gap-2"><button type="button" onClick={onClose} className="min-h-[42px] px-4 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold">Annuler</button><button type="submit" form="risk-form" className="min-h-[42px] px-5 rounded-xl bg-teal-700 text-white text-sm font-semibold">Enregistrer</button></div></div>
+          </div>
+        </div>
+      );
+    }
+
+    function PrintRegistryModal({open,gear,onClose}){
+      if(!open)return null;
+      return(
+        <div className="print-modal-wrapper fixed inset-0 z-[90] bg-slate-900/60 overflow-y-auto p-3 sm:p-6">
+          <div className="print-only bg-white max-w-4xl mx-auto rounded-2xl shadow-2xl border border-slate-200 p-5 sm:p-8 space-y-4">
+            <div className="flex justify-between items-start border-b border-slate-200 pb-3"><div><h2 className="text-xl font-extrabold">Registre EPI — CanyonLog</h2><p className="text-xs text-slate-500">{new Intl.DateTimeFormat('fr-FR',{dateStyle:'long'}).format(new Date())} • {gear.length} pièces</p></div><div className="flex gap-2 no-print"><button type="button" onClick={()=>window.print()} className="min-h-[38px] px-4 rounded-xl bg-teal-700 text-white text-xs font-semibold">Imprimer / PDF</button><button type="button" onClick={onClose} className="min-h-[38px] px-3 rounded-xl bg-slate-100 text-xs font-semibold">Fermer</button></div></div>
+            <table className="w-full text-left border-collapse text-xs"><thead><tr className="border-b-2 border-slate-300"><th className="py-2 pr-2">Équipement</th><th className="py-2 pr-2">N° série</th><th className="py-2 pr-2">Fab./MES</th><th className="py-2 pr-2">Contrôle</th><th className="py-2 pr-2">Fin vie</th><th className="py-2 pr-2">Prop./Statut</th><th className="py-2 pr-2 text-right">Sorties</th><th className="py-2">État</th></tr></thead>
+              <tbody className="divide-y divide-slate-200">{gear.map(g=><tr key={g.id} className="align-top"><td className="py-2 pr-2"><strong>{g.name}</strong><div className="text-[10px] text-slate-500">{g.category} {g.brandModel}</div></td><td className="py-2 pr-2 font-mono text-[10px]">{g.serialNumber||'—'}</td><td className="py-2 pr-2 tabular-nums text-[10px]">{g.epi.isEpi?`${formatDateFR(g.manufactureDate)} / ${formatDateFR(g.serviceStartDate)}`:'—'}</td><td className="py-2 pr-2 tabular-nums">{g.epi.isEpi?formatDateFR(g.lastInspectionDate):'—'}</td><td className="py-2 pr-2 tabular-nums">{g.epi.isEpi?formatDateObjectFR(g.epi.eolDate):'—'}</td><td className="py-2 pr-2 text-[10px]">{g.owner} • {g.status}</td><td className="py-2 pr-2 text-right tabular-nums">{g.outingsCount||0}</td><td className="py-2 font-bold">{g.epi.shortLabel}</td></tr>)}</tbody>
+            </table>
+          </div>
+        </div>
+      );
+    }
+
+    function loadInitialData(){
+      try{const raw=localStorage.getItem(STORAGE_KEY);if(!raw)return getSampleData();const p=JSON.parse(raw);if(!p||!Array.isArray(p.gear)||!Array.isArray(p.outings))return getSampleData();const mo=sanitizeOutings(p.outings);return{...p,gear:recomputeGearCounts(p.gear,mo),outings:mo};}catch{return getSampleData();}
+    }
+    function loadPreferredMeteo(){try{const v=localStorage.getItem(METEO_PREF_KEY);if(v&&METEO_PROVIDERS.some(x=>x.id===v))return v;}catch{}return'meteofrance';}
+
+    function App(){
+      const [data,setData]=useState(loadInitialData),[preferredMeteo,setPreferredMeteo]=useState(loadPreferredMeteo),[storageWarn,setStorageWarn]=useState(false);
+      const [tab,setTab]=useState('inventaire'),[gQ,setGQ]=useState(''),[catF,setCatF]=useState('Toutes'),[epiF,setEpiF]=useState('Tous'),[loanF,setLoanF]=useState('Tous'),[oQ,setOQ]=useState('');
+      const [gearM,setGearM]=useState({open:false,item:null}),[outM,setOutM]=useState({open:false,outing:null,prefill:null}),[dirOpen,setDirOpen]=useState(false),[riskM,setRiskM]=useState({open:false,outing:null});
+      const [confirm,setConfirm]=useState(null),[pendImp,setPendImp]=useState(null),[printOpen,setPrintOpen]=useState(false),[extLink,setExtLink]=useState(null),[toast,setToast]=useState(null);
+      const tRef=useRef(null),fRef=useRef(null);
+      const showToast=useCallback((m,t='success')=>{setToast({message:m,type:t});if(tRef.current)clearTimeout(tRef.current);tRef.current=setTimeout(()=>setToast(null),3000);},[]);
+      useEffect(()=>()=>{if(tRef.current)clearTimeout(tRef.current);},[]);
+      useEffect(()=>{const k=e=>{if(e.key!=='Escape')return;if(extLink)setExtLink(null);else if(confirm)setConfirm(null);else if(pendImp)setPendImp(null);else if(printOpen)setPrintOpen(false);else if(riskM.open)setRiskM({open:false,outing:null});else if(outM.open)setOutM({open:false,outing:null,prefill:null});else if(dirOpen)setDirOpen(false);else if(gearM.open)setGearM({open:false,item:null});};window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k);},[extLink,confirm,pendImp,printOpen,riskM.open,outM.open,dirOpen,gearM.open]);
+      useEffect(()=>{try{localStorage.setItem(STORAGE_KEY,JSON.stringify(data));setStorageWarn(false);}catch{setStorageWarn(true);}},[data]);
+      useEffect(()=>{try{localStorage.setItem(METEO_PREF_KEY,preferredMeteo);}catch{}},[preferredMeteo]);
+
+      const gearEpi=useMemo(()=>data.gear.map(g=>({...g,epi:computeEpiStatus(g)})),[data.gear]);
+      const metrics=useMemo(()=>({total:gearEpi.length,outings:data.outings.length,vert:gearEpi.filter(g=>g.epi.level==='vert'),orange:gearEpi.filter(g=>g.epi.level==='orange'),rouge:gearEpi.filter(g=>g.epi.level==='rouge'),loaned:gearEpi.filter(g=>g.status==='Prêté'||g.status==='En sortie')}),[gearEpi,data.outings]);
+      const alertCount=metrics.orange.length+metrics.rouge.length;
+      const fGear=useMemo(()=>{const q=normalizeSearch(gQ);return gearEpi.filter(g=>(catF==='Toutes'||g.category===catF)&&(epiF==='Tous'||g.epi.level===epiF)&&(loanF!=='Prêté'||g.status==='Prêté'||g.status==='En sortie')&&(!q||normalizeSearch(`${g.name} ${g.brandModel} ${g.serialNumber} ${g.category} ${g.owner} ${g.borrower} ${g.notes}`).includes(q)));},[gearEpi,gQ,catF,epiF,loanF]);
+      const fOut=useMemo(()=>{const q=normalizeSearch(oQ);return[...data.outings].sort((a,b)=>(b.date||'').localeCompare(a.date||'')).filter(o=>!q||normalizeSearch(`${o.canyonName} ${o.location} ${o.team} ${o.conditions} ${o.notes}`).includes(q));},[data.outings,oQ]);
+      const openExt=useCallback((u,t,e)=>{if(e)e.preventDefault();if(u&&!tryOpenExternalUrl(u))setExtLink({url:u,title:t});},[]);
+      const resetGF=()=>{setGQ('');setCatF('Toutes');setEpiF('Tous');setLoanF('Tous');};
+
+      return(
+        <div className="min-h-screen bg-slate-100 flex justify-center">
+          <div className="w-full max-w-2xl min-h-screen bg-slate-50/80 sm:bg-white sm:shadow-sm sm:border-x sm:border-slate-200/80 flex flex-col relative">
+            <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-6 pb-3 safe-pt no-print">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0"><div className="w-9 h-9 rounded-xl bg-gradient-to-br from-teal-600 to-teal-800 text-white flex items-center justify-center shrink-0"><Icons.Waves className="w-5 h-5"/></div><div className="min-w-0"><h1 className="text-base font-extrabold tracking-tight truncate">CanyonLog</h1><p className="text-[11px] text-slate-500 flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500"/> Local • {CANYON_DIRECTORY.length} canyons</p></div></div>
+                {tab==='inventaire'&&<button type="button" onClick={()=>setGearM({open:true,item:null})} className="min-h-[40px] px-4 rounded-xl bg-teal-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"><Icons.Plus className="w-4 h-4"/> Ajouter</button>}
+                {tab==='sorties'&&<div className="flex items-center gap-1.5"><button type="button" onClick={()=>setDirOpen(true)} className="min-h-[40px] px-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"><Icons.BookOpen className="w-4 h-4"/> Annuaire</button><button type="button" onClick={()=>setOutM({open:true,outing:null,prefill:null})} className="min-h-[40px] px-3.5 rounded-xl bg-teal-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"><Icons.Plus className="w-4 h-4"/> Sortie</button></div>}
+              </div>
+              {storageWarn&&<div className="mt-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] text-amber-800">Stockage local restreint : exportez en JSON.</div>}
+            </header>
+
+            <main className="flex-1 p-4 sm:p-6 pb-24 no-print">
+              {tab==='inventaire'&&(
+                <div className="space-y-4 animate-fade-in">
+                  <div className="relative"><Icons.Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"/><input type="text" value={gQ} onChange={e=>setGQ(e.target.value)} placeholder="Rechercher matériel, marque, n° série..." className="w-full min-h-[44px] pl-10 pr-9 rounded-2xl border border-slate-200 bg-white text-sm"/>{gQ&&<button type="button" onClick={()=>setGQ('')} className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400"><Icons.X className="w-4 h-4"/></button>}</div>
+                  <div className="space-y-2">
+                    <div className="flex gap-1.5 overflow-x-auto no-scrollbar">{['Toutes',...CATEGORIES].map(c=><button key={c} type="button" onClick={()=>setCatF(c)} className={`shrink-0 min-h-[34px] px-3.5 rounded-full text-xs font-semibold ${catF===c?'bg-slate-900 text-white':'bg-white text-slate-600 border border-slate-200'}`}>{c}</button>)}</div>
+                    <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+                      {[['Tous','Tous'],['vert',`Conformes (${metrics.vert.length})`],['orange',`À vérifier (${metrics.orange.length})`],['rouge',`Rebut (${metrics.rouge.length})`]].map(([id,lbl])=><button key={id} type="button" onClick={()=>setEpiF(id)} className={`shrink-0 min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold ${epiF===id?'bg-teal-700 text-white':'bg-slate-100 text-slate-600'}`}>{lbl}</button>)}
+                      <button type="button" onClick={()=>setLoanF(p=>p==='Prêté'?'Tous':'Prêté')} className={`shrink-0 min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold ${loanF==='Prêté'?'bg-sky-700 text-white':'bg-sky-50 text-sky-700'}`}>Prêtés ({metrics.loaned.length})</button>
+                    </div>
+                  </div>
+                  {fGear.length===0?<div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2"><p className="text-sm font-bold text-slate-700">Aucun équipement trouvé</p><button type="button" onClick={resetGF} className="px-3.5 py-2 rounded-xl bg-slate-100 text-xs font-semibold">Réinitialiser</button></div>
+                  :<div className="space-y-2.5">{fGear.map(g=>(
+                    <div key={g.id} onClick={()=>setGearM({open:true,item:g})} className={`bg-white rounded-2xl border p-4 cursor-pointer hover:border-teal-400 transition space-y-2 ${g.epi.level==='rouge'?'border-rose-200':g.epi.level==='orange'?'border-amber-200':'border-slate-200/90'}`}>
+                      <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-sm font-bold truncate">{g.name}</h3><p className="text-xs text-slate-500 truncate">{g.category}{g.brandModel?` • ${g.brandModel}`:''}{g.serialNumber?` • ${g.serialNumber}`:''}</p></div><EpiBadge epi={g.epi} compact/></div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500"><div className="flex flex-wrap items-center gap-2"><LoanPill status={g.status} borrower={g.borrower}/><span>{g.owner||'Moi'}</span>{g.epi.isEpi&&<span className="tabular-nums">• Contrôle {formatDateFR(g.lastInspectionDate)}</span>}</div><span className="font-semibold text-slate-700 tabular-nums">{g.outingsCount||0} sortie{(g.outingsCount||0)>1?'s':''}</span></div>
+                      {((g.epi.isEpi&&g.epi.inspectionOverdue&&!g.epi.eolReached)||g.status==='Prêté'||g.status==='En sortie')&&<div className="flex flex-wrap gap-2 pt-1">
+                        {g.epi.isEpi&&g.epi.inspectionOverdue&&!g.epi.eolReached&&<button type="button" onClick={e=>{e.stopPropagation();setData(p=>({...p,gear:p.gear.map(x=>x.id===g.id?{...x,lastInspectionDate:getTodayISO()}:x)}));showToast('Contrôle validé.');}} className="min-h-[32px] px-3 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold inline-flex items-center gap-1"><Icons.ShieldCheck className="w-3.5 h-3.5"/> Contrôler</button>}
+                        {(g.status==='Prêté'||g.status==='En sortie')&&<button type="button" onClick={e=>{e.stopPropagation();setData(p=>({...p,gear:p.gear.map(x=>x.id===g.id?{...x,status:'Disponible',borrower:''}:x)}));showToast('Marqué rendu.');}} className="min-h-[32px] px-3 rounded-xl bg-sky-50 text-sky-800 border border-sky-200 text-xs font-semibold inline-flex items-center gap-1"><Icons.Check className="w-3.5 h-3.5"/> Rendu</button>}
+                      </div>}
+                    </div>
+                  ))}</div>}
+                </div>
+              )}
+
+              {tab==='sorties'&&(
+                <div className="space-y-4 animate-fade-in">
+                  <div className="relative"><Icons.Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"/><input type="text" value={oQ} onChange={e=>setOQ(e.target.value)} placeholder="Rechercher un canyon, un massif, un équipier..." className="w-full min-h-[44px] pl-10 pr-9 rounded-2xl border border-slate-200 bg-white text-sm"/>{oQ&&<button type="button" onClick={()=>setOQ('')} className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400"><Icons.X className="w-4 h-4"/></button>}</div>
+                  {fOut.length===0?<div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">Aucune sortie enregistrée.</div>:<div className="space-y-3">{fOut.map(o=>{
+                    const dc=parseDescenteCanyonLinks(o.dcUrl),mt=resolveOutingMeteo(o,preferredMeteo),vig=buildVigilanceInfo(o.location);
+                    const used=(Array.isArray(o.gearIds)?o.gearIds:[]).map(id=>data.gear.find(g=>g.id===id)).filter(Boolean);
+                    const rs=getRisk3x3Summary(o.risk3x3),di=findDirectoryEntry(o.canyonName,o.dcUrl);
+                    return(
+                      <div key={o.id} className="bg-white rounded-2xl border border-slate-200/90 p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0"><div className="flex items-center gap-1.5 flex-wrap"><h3 className="text-sm font-bold">{o.canyonName}</h3>{di?.cotation&&<span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">{di.cotation}</span>}{di?.forbidden&&<span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">Interdit</span>}</div><p className="text-xs text-slate-500 mt-0.5">{formatDateFR(o.date)}{o.location?` • ${o.location}`:''}{o.team?` • ${o.team}`:''}</p></div>
+                          <div className="flex items-center gap-1.5 shrink-0">{o.conditions&&<span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 text-[11px] font-semibold"><Icons.Droplets className="w-3 h-3"/> {o.conditions}</span>}<button type="button" onClick={()=>setOutM({open:true,outing:o,prefill:null})} className="min-h-[34px] min-w-[34px] rounded-xl text-slate-400 hover:text-teal-700 hover:bg-teal-50 flex items-center justify-center"><Icons.Edit3 className="w-4 h-4"/></button></div>
+                        </div>
+                        {o.notes&&<p className="text-xs text-slate-600 leading-relaxed">{o.notes}</p>}
+                        {used.length>0&&<div className="flex flex-wrap gap-1.5">{used.map(g=><span key={g.id} className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-medium">{g.name}</span>)}</div>}
+                        <button type="button" onClick={()=>setRiskM({open:true,outing:o})} className={`w-full text-left rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${rs.worstLevel==='rouge'?'bg-rose-50/70 border-rose-200':rs.worstLevel==='orange'?'bg-amber-50/70 border-amber-200':rs.worstLevel==='vert'?'bg-emerald-50/60 border-emerald-200':'bg-slate-50 border-slate-200/80'}`}>
+                          <div className="flex items-center gap-2 text-[11px] text-slate-600 truncate"><strong className="text-xs text-slate-800">3×3</strong>{RISK_3X3_STEPS.map(st=><span key={st.id} className="inline-flex items-center gap-1"><span className={`w-2 h-2 rounded-full ${rs.stepLevels[st.id]?RISK_3X3_LEVELS[rs.stepLevels[st.id]].dot:rs.stepCounts[st.id]>0?'bg-teal-500':'bg-slate-300'}`}/>{st.short}</span>)}</div>
+                          <span className="text-[11px] font-semibold text-teal-700 shrink-0">{rs.worstLevel?RISK_3X3_LEVELS[rs.worstLevel].label:rs.hasAny?`${rs.filledCells}/9`:'Analyser →'}</span>
+                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                          {dc.ficheUrl?<a href={dc.ficheUrl} target="_blank" rel="noopener noreferrer" onClick={e=>openExt(dc.ficheUrl,`Topo DC — ${o.canyonName}`,e)} className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"><Icons.ExternalLink className="w-3 h-3"/> Topo DC</a>
+                            :<a href={buildDCGoogleSearchUrl(o.canyonName,o.location)} target="_blank" rel="noopener noreferrer" onClick={e=>openExt(buildDCGoogleSearchUrl(o.canyonName,o.location),o.canyonName,e)} className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"><Icons.Search className="w-3 h-3"/> DC</a>}
+                          {dc.debitsUrl&&<a href={dc.debitsUrl} target="_blank" rel="noopener noreferrer" onClick={e=>openExt(dc.debitsUrl,`Débits DC — ${o.canyonName}`,e)} className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-cyan-50 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"><Icons.Droplets className="w-3 h-3"/> Débits</a>}
+                          <a href={mt.url} target="_blank" rel="noopener noreferrer" onClick={e=>openExt(mt.url,mt.label,e)} className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-sky-50 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"><Icons.CloudSun className="w-3 h-3"/> Météo</a>
+                          <a href={vig.url} target="_blank" rel="noopener noreferrer" onClick={e=>openExt(vig.url,vig.label,e)} className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-50 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"><Icons.AlertTriangle className="w-3 h-3"/> {vig.label}</a>
+                          <button type="button" onClick={()=>{const l=[`Canyon : ${o.canyonName}`,`Date : ${formatDateFR(o.date)}`,o.conditions?`Débit observé : ${o.conditions}`:null,o.team?`Équipe : ${o.team}`:null,o.notes?`Remarques : ${o.notes}`:null].filter(Boolean);showToast(copyTextToClipboard(l.join('\n'))?'Copié pour DC !':'Copie bloquée.');}} className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 ml-auto"><Icons.Copy className="w-3 h-3"/> Copier</button>
+                        </div>
+                      </div>
+                    );
+                  })}</div>}
+                </div>
+              )}
+
+              {tab==='dashboard'&&(
+                <div className="space-y-4 animate-fade-in">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <button type="button" onClick={()=>{resetGF();setTab('inventaire');}} className="text-left bg-white rounded-2xl border border-slate-200/90 p-3.5"><p className="text-[11px] text-slate-500">Matériel</p><p className="text-2xl font-extrabold tabular-nums">{metrics.total}</p></button>
+                    <button type="button" onClick={()=>setTab('sorties')} className="text-left bg-white rounded-2xl border border-slate-200/90 p-3.5"><p className="text-[11px] text-slate-500">Sorties</p><p className="text-2xl font-extrabold text-teal-700 tabular-nums">{metrics.outings}</p></button>
+                    <button type="button" onClick={()=>{resetGF();setLoanF('Prêté');setTab('inventaire');}} className="text-left bg-white rounded-2xl border border-slate-200/90 p-3.5"><p className="text-[11px] text-slate-500">Prêtés</p><p className="text-2xl font-extrabold text-sky-700 tabular-nums">{metrics.loaned.length}</p></button>
+                    <button type="button" onClick={()=>{resetGF();setEpiF(metrics.rouge.length?'rouge':metrics.orange.length?'orange':'Tous');setTab('inventaire');}} className="text-left bg-white rounded-2xl border border-slate-200/90 p-3.5"><p className="text-[11px] text-slate-500">Alertes EPI</p><p className={`text-2xl font-extrabold tabular-nums ${metrics.rouge.length?'text-rose-600':metrics.orange.length?'text-amber-600':'text-emerald-600'}`}>{alertCount}</p></button>
+                  </div>
+                  <section className="bg-white rounded-2xl border border-slate-200/90 p-4 space-y-3">
+                    <div className="flex justify-between"><h2 className="text-sm font-bold">État du parc EPI</h2><span className="text-xs text-slate-500 tabular-nums">{metrics.vert.length+alertCount} EPI</span></div>
+                    {(()=>{const t=metrics.vert.length+alertCount;return<div className="h-2.5 rounded-full overflow-hidden flex bg-slate-100">{t>0&&<><div className="bg-emerald-500" style={{width:`${metrics.vert.length/t*100}%`}}/><div className="bg-amber-400" style={{width:`${metrics.orange.length/t*100}%`}}/><div className="bg-rose-500" style={{width:`${metrics.rouge.length/t*100}%`}}/></>}</div>;})()}
+                    <div className="grid grid-cols-3 gap-2 text-xs text-slate-600"><span>● OK : <strong>{metrics.vert.length}</strong></span><span>● Vérifier : <strong>{metrics.orange.length}</strong></span><span>● Rebut : <strong>{metrics.rouge.length}</strong></span></div>
+                  </section>
+                  {alertCount>0&&<section className="space-y-2"><h2 className="text-sm font-bold">Alertes EPI</h2>{[...metrics.rouge,...metrics.orange].map(g=><div key={g.id} className={`rounded-2xl border p-3.5 flex items-center justify-between gap-2 ${g.epi.level==='rouge'?'bg-rose-50/60 border-rose-200':'bg-amber-50/60 border-amber-200'}`}><div className="min-w-0"><p className="text-sm font-bold">{g.name}</p><p className="text-xs text-slate-600">{g.epi.fullLabel}</p></div><button type="button" onClick={()=>setGearM({open:true,item:g})} className="shrink-0 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold">Fiche</button></div>)}</section>}
+                  <section className="bg-white rounded-2xl border border-slate-200/90 p-4 space-y-4">
+                    <div><h2 className="text-sm font-bold">Fournisseur météo favori</h2><div className="flex flex-wrap gap-1.5 mt-2">{METEO_PROVIDERS.map(p=><button key={p.id} type="button" onClick={()=>setPreferredMeteo(p.id)} className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${preferredMeteo===p.id?'bg-sky-700 text-white border-sky-700':'bg-slate-50 text-slate-600 border-slate-200'}`}>{p.label}</button>)}</div></div>
+                    <div className="pt-3 border-t border-slate-100 space-y-3">
+                      <h2 className="text-sm font-bold">Sauvegarde & Export EPI</h2>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button type="button" onClick={()=>{if(downloadFile(`canyonlog-${getTodayISO()}.json`,JSON.stringify({...data,exportedAt:new Date().toISOString()},null,2),'application/json')){setData(p=>({...p,lastBackupAt:new Date().toISOString()}));showToast('JSON exporté.');}}} className="min-h-[44px] rounded-xl bg-teal-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"><Icons.Download className="w-4 h-4"/> Exporter JSON</button>
+                        <button type="button" onClick={()=>fRef.current?.click()} className="min-h-[44px] rounded-xl bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"><Icons.Upload className="w-4 h-4"/> Importer JSON</button>
+                        <button type="button" onClick={()=>{const h=['Nom','Catégorie','Marque','N° série','EPI','Contrôle','Fin vie','Statut','Sorties'];const r=gearEpi.map(g=>[g.name,g.category,g.brandModel,g.serialNumber,g.epi.isEpi?'Oui':'Non',formatDateFR(g.lastInspectionDate),formatDateObjectFR(g.epi.eolDate),g.status,g.outingsCount||0]);downloadFile(`canyonlog-epi-${getTodayISO()}.csv`,'\uFEFF'+[h,...r].map(x=>x.map(escapeCSV).join(';')).join('\r\n'),'text/csv');showToast('CSV exporté.');}} className="min-h-[44px] rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5"><Icons.FileSpreadsheet className="w-4 h-4"/> Export CSV</button>
+                        <button type="button" onClick={()=>setPrintOpen(true)} className="min-h-[44px] rounded-xl bg-sky-50 text-sky-800 border border-sky-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5"><Icons.Printer className="w-4 h-4"/> Registre PDF</button>
+                      </div>
+                      <input ref={fRef} type="file" accept=".json" className="hidden" onChange={e=>{const f=e.target.files?.[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const p=JSON.parse(String(r.result||''));if(!Array.isArray(p.gear)||!Array.isArray(p.outings)){showToast('JSON invalide.','error');return;}setPendImp({...p,gear:p.gear.filter(g=>g&&typeof g==='object'),outings:sanitizeOutings(p.outings)});}catch{showToast('Erreur JSON.','error');}};r.readAsText(f,'utf-8');e.target.value='';}}/>
+                      <div className="text-center"><button type="button" onClick={()=>setConfirm({title:'Réinitialiser ?',description:'Restaure les données d’exemple.',confirmLabel:'Réinitialiser',onConfirm:()=>{setData(getSampleData());resetGF();setOQ('');setConfirm(null);showToast('Réinitialisé.');}})} className="text-xs text-slate-400 hover:text-rose-600 inline-flex items-center gap-1"><Icons.RotateCcw className="w-3.5 h-3.5"/> Réinitialiser exemples</button></div>
+                    </div>
+                  </section>
+                </div>
+              )}
+            </main>
+
+            <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-2xl z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/90 safe-pb no-print">
+              <div className="grid grid-cols-3">
+                {[{id:'inventaire',label:'Inventaire',icon:Icons.Backpack},{id:'sorties',label:'Sorties',icon:Icons.Compass},{id:'dashboard',label:'Tableau de bord',icon:Icons.LayoutDashboard,badge:alertCount}].map(t=>{const I=t.icon,a=tab===t.id;return <button key={t.id} type="button" onClick={()=>setTab(t.id)} className={`relative min-h-[58px] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold ${a?'text-teal-700':'text-slate-500'}`}><span className="relative"><I className="w-5 h-5" strokeWidth={a?2.4:1.9}/>{t.badge>0&&<span className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center ${metrics.rouge.length?'bg-rose-600':'bg-amber-500'}`}>{t.badge}</span>}</span><span>{t.label}</span>{a&&<span className="absolute top-0 left-1/2 -translate-x-1/2 w-10 h-0.5 rounded-full bg-teal-700"/>}</button>;})}
+              </div>
+            </nav>
+          </div>
+
+          <GearModal open={gearM.open} item={gearM.item} outings={data.outings} onClose={()=>setGearM({open:false,item:null})} onSave={s=>{setData(p=>{const ex=s.id&&p.gear.some(g=>g.id===s.id);const ng=ex?p.gear.map(g=>g.id===s.id?{...g,...s}:g):[{...s,id:generateId('gear'),outingsCount:0},...p.gear];return{...p,gear:recomputeGearCounts(ng,p.outings)};});setGearM({open:false,item:null});showToast(s.id?'Fiche mise à jour.':'Équipement ajouté.');}} onDelete={it=>setConfirm({title:`Supprimer « ${it.name} » ?`,confirmLabel:'Supprimer',onConfirm:()=>{setData(p=>{const ng=p.gear.filter(g=>g.id!==it.id),no=p.outings.map(o=>({...o,gearIds:(o.gearIds||[]).filter(id=>id!==it.id)}));return{...p,gear:recomputeGearCounts(ng,no),outings:no};});setConfirm(null);setGearM({open:false,item:null});showToast('Supprimé.');}})}/>
+          <OutingModal open={outM.open} outing={outM.outing} prefillCanyon={outM.prefill} gear={data.gear} outings={data.outings} preferredMeteo={preferredMeteo} onChangePreferredMeteo={setPreferredMeteo} onClose={()=>setOutM({open:false,outing:null,prefill:null})} onSave={(s,iu)=>{setData(p=>{const no=s.id?p.outings.map(o=>o.id===s.id?{...s}:o):[{...s,id:generateId('outing')},...p.outings];const ng=iu&&s.gearIds?.length?p.gear.map(g=>s.gearIds.includes(g.id)?{...g,status:'En sortie',borrower:''}:g):p.gear;return{...p,outings:no,gear:recomputeGearCounts(ng,no)};});setOutM({open:false,outing:null,prefill:null});showToast(s.id?'Sortie mise à jour.':'Sortie enregistrée.');}} onDelete={o=>setConfirm({title:`Supprimer « ${o.canyonName} » ?`,confirmLabel:'Supprimer',onConfirm:()=>{setData(p=>{const no=p.outings.filter(x=>x.id!==o.id);return{...p,outings:no,gear:recomputeGearCounts(p.gear,no)};});setConfirm(null);setOutM({open:false,outing:null,prefill:null});showToast('Supprimée.');}})} onOpenExternal={openExt}/>
+          <DirectoryModal open={dirOpen} preferredMeteo={preferredMeteo} onClose={()=>setDirOpen(false)} onSelectForOuting={c=>{setDirOpen(false);setOutM({open:true,outing:null,prefill:c});}} onOpenExternal={openExt}/>
+          <Risk3x3Modal open={riskM.open} outing={riskM.outing} preferredMeteo={preferredMeteo} onOpenExternal={openExt} onClose={()=>setRiskM({open:false,outing:null})} onSave={(id,r)=>{setData(p=>({...p,outings:p.outings.map(o=>o.id===id?{...o,risk3x3:r}:o)}));setRiskM({open:false,outing:null});showToast('Analyse 3×3 enregistrée.');}}/>
+          <ConfirmDialog open={Boolean(confirm)} title={confirm?.title||''} description={confirm?.description||''} confirmLabel={confirm?.confirmLabel} onConfirm={confirm?.onConfirm} onCancel={()=>setConfirm(null)}/>
+          <ImportChoiceModal pending={pendImp} onCancel={()=>setPendImp(null)} onReplace={()=>{setData({app:'CanyonLog',version:1,lastBackupAt:pendImp.lastBackupAt||null,gear:recomputeGearCounts(pendImp.gear,pendImp.outings),outings:pendImp.outings});setPendImp(null);showToast('Importé.');}} onMerge={()=>{setData(p=>{const gm=new Map();p.gear.forEach(g=>gm.set(g.id,g));pendImp.gear.forEach(g=>{const id=g.id||generateId('gear');gm.set(id,{...g,id});});const om=new Map();p.outings.forEach(o=>om.set(o.id,o));pendImp.outings.forEach(o=>{const id=o.id||generateId('outing');om.set(id,{...o,id});});const mg=[...gm.values()],mo=[...om.values()];return{...p,gear:recomputeGearCounts(mg,mo),outings:mo};});setPendImp(null);showToast('Fusionné.');}}/>
+          <PrintRegistryModal open={printOpen} gear={gearEpi} onClose={()=>setPrintOpen(false)}/>
+          <ExternalLinkModal link={extLink} onClose={()=>setExtLink(null)} onCopied={ok=>showToast(ok?'Lien copié !':'Copie manuelle requise.',ok?'success':'error')}/>
+          <Toast message={toast?.message} type={toast?.type} onClose={()=>setToast(null)}/>
+        </div>
+      );
+    }
+    ReactDOM.createRoot(document.getElementById('root')).render(<ErrorBoundary><App/></ErrorBoundary>);
+  </script>
+</body>
+</html>
